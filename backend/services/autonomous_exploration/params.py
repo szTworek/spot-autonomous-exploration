@@ -1,0 +1,42 @@
+"""Parametry sesji eksploracji (zastępują argparse / SimpleNamespace z CLI)."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class ExplorationParams(BaseModel):
+    """Parametry pętli eksploracji.
+
+    Wartości domyślne odpowiadają CLI run_exploration.py.
+    Połączenie z robotem (hostname/login) nie jest tutaj — bierze się z konfiguracji backendu.
+    """
+
+    period: float = Field(default=0.25, gt=0.0, description="Okres pętli sterującej [s].")
+    max_iter: int = Field(default=10_000, ge=1, description="Maks. liczba iteracji pętli.")
+    resolution: float = Field(default=0.1, gt=0.0, description="Rozmiar komórki [m].")
+    half_extent: float = Field(default=20.0, gt=0.0, description="Połowa rozmiaru mapy wokół startu [m].")
+    occupied_max_dist: float = Field(
+        default=0.20, gt=0.0, description="Próg zajętości obstacle_distance [m]."
+    )
+    robot_radius: float = Field(default=0.0, ge=0.0, description="Inflacja przeszkód [m].")
+    explore_w_unknown: float = Field(default=2.0, description="Waga sąsiadów UNKNOWN w rankingu frontierów.")
+    explore_w_size: float = Field(default=0.5, description="Waga rozmiaru klastra frontier.")
+    explore_w_dist: float = Field(default=0.35, description="Waga kary dystansu od robota.")
+    recent_goals_max: int = Field(default=40, ge=1, description="Ile ostatnich celów pamiętać.")
+    recent_block_radius_cells: int = Field(
+        default=12, ge=0, description="Promień Chebysheva blokowania ostatnich celów (0=wyłączone)."
+    )
+    v_max: float = Field(default=0.35, gt=0.0, description="Max |prędkość liniowa| [m/s].")
+    k_rot: float = Field(default=1.2, description="Wzmocnienie P dla yaw.")
+    v_rot_max: float = Field(default=0.65, gt=0.0, description="Max |prędkość kątowa| [rad/s].")
+    lookahead: float = Field(default=0.4, gt=0.0, description="Min. dystans do podcelu na ścieżce [m].")
+    arrival_threshold: float = Field(
+        default=0.35, gt=0.0, description="Dystans do celu frontier wyzwalający replan [m]."
+    )
+    stand_timeout: float = Field(default=10.0, gt=0.0, description="Timeout blocking_stand [s].")
+    dry_run: bool = Field(
+        default=False,
+        description="Bez power/stand/wysyłania prędkości — tylko mapa i logika (nadal lease + sieć).",
+    )
+    verbose: bool = Field(default=False, description="Szczegółowe logowanie SDK / pętli.")

@@ -1,0 +1,17 @@
+# --- Sekrety / konfiguracja lokalna ---
+.env
+.env.*
+!.env.example
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# --- IDE ---
+.idea/
+
+# --- OS ---
+.DS_Store
+Thumbs.db
