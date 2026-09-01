@@ -1,6 +1,59 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+import logging
+import time
 
-app = FastAPI()
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+
+from config import get_settings
+from routers import diagnostics, exploration
+from services.autonomous_exploration.manager import manager
+
+LOGGER = logging.getLogger("uvicorn.error")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    # Na zamknięciu serwera zatrzymaj eksplorację (stop robota + zwolnienie lease/estop).
+    manager.stop()
+
+
+app = FastAPI(title="Inzynierka backend", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start = time.perf_counter()
+    LOGGER.info("HTTP %s %s from %s", request.method, request.url.path, request.client.host if request.client else "?")
+    try:
+        response = await call_next(request)
+    except Exception:
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        LOGGER.exception("HTTP %s %s failed after %.1f ms", request.method, request.url.path, elapsed_ms)
+        raise
+    elapsed_ms = (time.perf_counter() - start) * 1000
+    LOGGER.info(
+        "HTTP %s %s -> %s in %.1f ms",
+        request.method,
+        request.url.path,
+        response.status_code,
+        elapsed_ms,
+    )
+    return response
+
+settings = get_settings()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(exploration.router)
+app.include_router(diagnostics.router)
+
 
 @app.get("/")
 def read_root():
