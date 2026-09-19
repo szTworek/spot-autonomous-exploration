@@ -1,0 +1,176 @@
+"""Silnik eksploracji w trybie mock — odtwarza nagraną sesję z pliku JSON.
+
+Nie ma tu żadnej symulacji ani logiki eksploracji: klatki są wczytywane z
+mock_data/exploration_session.json i publikowane w tempie nagrania. Interfejs
+publiczny jest identyczny jak w ExplorationEngine, więc manager i routery
+traktują oba silniki tak samo, a frontend nie widzi różnicy.
+
+Nagranie regenerujesz przez tools/generate_mock_session.py.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+from .engine import (
+    STATUS_CONNECTING,
+    STATUS_ERROR,
+    STATUS_FINISHED,
+    STATUS_IDLE,
+    STATUS_RUNNING,
+    STATUS_STOPPED,
+)
+from .params import ExplorationParams
+from .snapshot import MapSnapshot
+
+LOGGER = logging.getLogger(__name__)
+
+DEFAULT_FIXTURE = Path(__file__).resolve().parents[2] / "mock_data" / "exploration_session.json"
+
+# Udawane opóźnienie "łączenia się ze Spotem", żeby stan `connecting` był widoczny w UI.
+_CONNECT_DELAY_S = 0.8
+
+
+class MockExplorationEngine:
+    """Odtwarzacz nagranej sesji. Duck-type zgodny z ExplorationEngine."""
+
+    def __init__(
+        self,
+        params: ExplorationParams,
+        fixture_path: Optional[Path] = None,
+        loop: bool = False,
+    ) -> None:
+        self.params = params
+        self._fixture_path = Path(fixture_path) if fixture_path else DEFAULT_FIXTURE
+        self._loop = loop
+
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self._status = STATUS_IDLE
+        self._iteration = 0
+        self._error: Optional[str] = None
+        self._latest: Optional[MapSnapshot] = None
+
+    # --- API stanu (thread-safe), identyczne jak w ExplorationEngine ---
+
+    def request_stop(self) -> None:
+        self._stop_event.set()
+
+    @property
+    def status(self) -> str:
+        with self._lock:
+            return self._status
+
+    @property
+    def iteration(self) -> int:
+        with self._lock:
+            return self._iteration
+
+    @property
+    def error(self) -> Optional[str]:
+        with self._lock:
+            return self._error
+
+    def get_latest_snapshot(self) -> Optional[MapSnapshot]:
+        with self._lock:
+            return self._latest
+
+    def is_terminal(self) -> bool:
+        return self.status in (STATUS_FINISHED, STATUS_STOPPED, STATUS_ERROR)
+
+    def _set_status(self, status: str, error: Optional[str] = None) -> None:
+        with self._lock:
+            self._status = status
+            if error is not None:
+                self._error = error
+
+    def _publish(self, snapshot: MapSnapshot) -> None:
+        with self._lock:
+            self._latest = snapshot
+            self._iteration = snapshot.iteration
+
+    # --- Odtwarzanie ---
+
+    def _load_frames(self) -> tuple[list[dict], float]:
+        if not self._fixture_path.exists():
+            raise FileNotFoundError(
+                f"Brak nagrania dla trybu mock: {self._fixture_path}. "
+                "Wygeneruj je: python tools/generate_mock_session.py"
+            )
+        payload = json.loads(self._fixture_path.read_text(encoding="utf-8"))
+        frames = payload.get("frames") or []
+        if not frames:
+            raise ValueError(f"Nagranie {self._fixture_path} nie zawiera klatek.")
+        period = float(payload.get("period") or self.params.period)
+        return frames, period
+
+    def run(self) -> None:
+        try:
+            self._run_inner()
+        except Exception as exc:  # noqa: BLE001 - raportujemy każdy błąd sesji
+            LOGGER.exception("Mock: sesja zakończona błędem.")
+            self._set_status(STATUS_ERROR, error=str(exc))
+
+    def _run_inner(self) -> None:
+        self._set_status(STATUS_CONNECTING)
+        frames, period = self._load_frames()
+        LOGGER.info(
+            "Mock: odtwarzam %d klatek z %s (period=%.2fs, loop=%s).",
+            len(frames),
+            self._fixture_path.name,
+            period,
+            self._loop,
+        )
+
+        if self._stop_event.wait(_CONNECT_DELAY_S):
+            self._set_status(STATUS_STOPPED)
+            return
+
+        self._set_status(STATUS_RUNNING)
+        iteration = 0
+
+        while True:
+            for frame in frames:
+                if self._stop_event.is_set():
+                    LOGGER.info("Mock: żądanie zatrzymania.")
+                    self._set_status(STATUS_STOPPED)
+                    return
+
+                iteration += 1
+                last = frame is frames[-1] and not self._loop
+                self._publish(self._to_snapshot(frame, iteration, last))
+
+                if self._stop_event.wait(period):
+                    self._set_status(STATUS_STOPPED)
+                    return
+
+            if not self._loop:
+                break
+            LOGGER.info("Mock: koniec nagrania — zaczynam od nowa (loop).")
+
+        self._set_status(STATUS_FINISHED)
+
+    def _to_snapshot(self, frame: dict, iteration: int, last: bool) -> MapSnapshot:
+        """Klatka z JSON-a → MapSnapshot. Numer iteracji nadajemy sami (liczy się przy loop)."""
+        origin = frame.get("origin_xy")
+        status = STATUS_FINISHED if last else STATUS_RUNNING
+        return MapSnapshot(
+            iteration=iteration,
+            status=status,
+            resolution=float(frame["resolution"]),
+            half_extent=float(frame["half_extent"]),
+            origin_xy=(float(origin[0]), float(origin[1])) if origin else None,
+            extent=frame.get("extent"),
+            robot=frame.get("robot"),
+            trajectory=frame.get("trajectory") or [],
+            path=frame.get("path") or [],
+            goal=frame.get("goal"),
+            path_inflation_cells=int(frame.get("path_inflation_cells") or 0),
+            grid=frame.get("grid"),
+            message=frame.get("message"),
+        )

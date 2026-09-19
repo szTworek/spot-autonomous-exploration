@@ -22,12 +22,16 @@ export type RobotPose = {
   yaw: number;
 };
 
+export type BackendMode = 'real' | 'mock';
+
 export type StatusMessage = {
   type: 'status';
   status: ExplorationStatus;
   running: boolean;
   iteration: number;
   error: string | null;
+  /** Tryb backendu: 'mock' = odtwarzanie nagrania, bez Spota. */
+  mode?: BackendMode;
 };
 
 export type SnapshotMessage = {

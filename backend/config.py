@@ -10,7 +10,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Ustawienia czytane z .env / zmiennych środowiskowych.
 
-    Dane logowania do Spota są wymagane do startu eksploracji (zawsze prawdziwy robot).
+    Dane logowania do Spota są wymagane do startu eksploracji w trybie `real`.
+    W trybie `mock` backend nie łączy się z robotem — odtwarza nagraną sesję.
     """
 
     model_config = SettingsConfigDict(
@@ -18,6 +19,10 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    # --- Tryb pracy: "real" (prawdziwy Spot) albo "mock" (nagranie z JSON) ---
+    spot_mode: str = "real"
+    mock_loop: bool = False
 
     # --- Połączenie z robotem Spot ---
     spot_hostname: str = ""
@@ -44,6 +49,10 @@ class Settings(BaseSettings):
     @property
     def spot_credentials_present(self) -> bool:
         return bool(self.spot_hostname and self.spot_username and self.spot_password)
+
+    @property
+    def is_mock(self) -> bool:
+        return self.spot_mode.strip().lower() == "mock"
 
 
 @lru_cache
