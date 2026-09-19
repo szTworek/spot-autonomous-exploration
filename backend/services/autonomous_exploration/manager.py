@@ -15,6 +15,7 @@ from .engine import (
     STATUS_RUNNING,
     ExplorationEngine,
 )
+from .mock_engine import MockExplorationEngine
 from .params import ExplorationParams
 from .snapshot import MapSnapshot
 
@@ -34,7 +35,7 @@ class ExplorationConfigError(RuntimeError):
 class ExplorationManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._engine: Optional[ExplorationEngine] = None
+        self._engine: Optional[ExplorationEngine | MockExplorationEngine] = None
         self._thread: Optional[threading.Thread] = None
 
     def is_running(self) -> bool:
@@ -56,8 +57,10 @@ class ExplorationManager:
         password: str,
         estop_name: str,
         estop_timeout_sec: float,
+        mock: bool = False,
+        mock_loop: bool = False,
     ) -> None:
-        if not (hostname and username and password):
+        if not mock and not (hostname and username and password):
             raise ExplorationConfigError(
                 "Brak danych logowania do Spota (SPOT_HOSTNAME/SPOT_USERNAME/SPOT_PASSWORD)."
             )
@@ -65,21 +68,25 @@ class ExplorationManager:
             if self._thread is not None and self._thread.is_alive():
                 raise ExplorationAlreadyRunningError("Sesja eksploracji już trwa.")
 
-            engine = ExplorationEngine(
-                params=params,
-                hostname=hostname,
-                username=username,
-                password=password,
-                estop_name=estop_name,
-                estop_timeout_sec=estop_timeout_sec,
-            )
+            engine: ExplorationEngine | MockExplorationEngine
+            if mock:
+                engine = MockExplorationEngine(params=params, loop=mock_loop)
+            else:
+                engine = ExplorationEngine(
+                    params=params,
+                    hostname=hostname,
+                    username=username,
+                    password=password,
+                    estop_name=estop_name,
+                    estop_timeout_sec=estop_timeout_sec,
+                )
             thread = threading.Thread(
                 target=engine.run, name="exploration-engine", daemon=True
             )
             self._engine = engine
             self._thread = thread
             thread.start()
-            LOGGER.info("Sesja eksploracji wystartowana.")
+            LOGGER.info("Sesja eksploracji wystartowana (mock=%s).", mock)
 
     def stop(self, join_timeout: float = 15.0) -> bool:
         """Żąda zatrzymania i czeka na zakończenie wątku. Zwraca True, jeśli była aktywna sesja."""

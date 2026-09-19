@@ -14,6 +14,14 @@ LOGGER = logging.getLogger("uvicorn.error")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    cfg = get_settings()
+    if cfg.is_mock:
+        LOGGER.warning(
+            "TRYB MOCK — backend NIE łączy się ze Spotem, odtwarza nagranie (loop=%s).",
+            cfg.mock_loop,
+        )
+    else:
+        LOGGER.info("Tryb REAL — Spot pod %s.", cfg.spot_hostname or "(brak SPOT_HOSTNAME)")
     yield
     # Na zamknięciu serwera zatrzymaj eksplorację (stop robota + zwolnienie lease/estop).
     manager.stop()

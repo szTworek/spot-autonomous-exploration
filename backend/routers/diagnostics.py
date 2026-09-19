@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, HTTPException, status
 from starlette.concurrency import run_in_threadpool
 
@@ -14,7 +16,8 @@ router = APIRouter(prefix="/diagnostics", tags=["diagnostics"])
 
 @router.get("/ping")
 async def ping() -> dict:
-    return {"ok": True, "message": "pong"}
+    mode = "mock" if get_settings().is_mock else "real"
+    return {"ok": True, "message": f"pong ({mode})", "mode": mode}
 
 
 @router.post("/hello-spot")
@@ -26,6 +29,11 @@ async def hello_spot() -> dict:
         )
 
     settings = get_settings()
+    if settings.is_mock:
+        # Tryb mock: nie ma do czego się łączyć — udajemy udany przebieg.
+        await asyncio.sleep(0.5)
+        return {"ok": True, "message": "Mock: Hello Spot wykonany (bez robota)."}
+
     try:
         return await run_in_threadpool(
             run_hello_spot,

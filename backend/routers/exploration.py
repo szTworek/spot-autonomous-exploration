@@ -21,8 +21,11 @@ LOGGER = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/exploration", tags=["exploration"])
 
-# Statusy końcowe sesji (po nich strumień WS może się domknąć).
-_TERMINAL_STATUSES = {"finished", "stopped", "error"}
+
+def _status_payload() -> dict:
+    """Status sesji wzbogacony o tryb pracy backendu (real/mock) — frontend to pokazuje."""
+    settings = get_settings()
+    return {**manager.get_status(), "mode": "mock" if settings.is_mock else "real"}
 
 
 @router.post("/start")
@@ -37,6 +40,8 @@ async def start_exploration(params: Optional[ExplorationParams] = None) -> dict:
             password=settings.spot_password,
             estop_name=settings.estop_name,
             estop_timeout_sec=settings.estop_timeout_sec,
+            mock=settings.is_mock,
+            mock_loop=settings.mock_loop,
         )
     except ExplorationAlreadyRunningError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -44,7 +49,7 @@ async def start_exploration(params: Optional[ExplorationParams] = None) -> dict:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
-    return manager.get_status()
+    return _status_payload()
 
 
 @router.post("/stop")
@@ -54,12 +59,12 @@ async def stop_exploration() -> dict:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Brak aktywnej sesji eksploracji."
         )
-    return manager.get_status()
+    return _status_payload()
 
 
 @router.get("/status")
 async def get_exploration_status() -> dict:
-    return manager.get_status()
+    return _status_payload()
 
 
 @router.websocket("/stream")
@@ -74,10 +79,10 @@ async def stream_exploration(websocket: WebSocket) -> None:
 
     try:
         # Status początkowy, by frontend od razu wiedział, w jakim stanie jest backend.
-        await websocket.send_json({"type": "status", **manager.get_status()})
+        await websocket.send_json({"type": "status", **_status_payload()})
 
         while True:
-            state = manager.get_status()
+            state = _status_payload()
             current_status = state["status"]
 
             if current_status != last_status:
@@ -89,11 +94,10 @@ async def stream_exploration(websocket: WebSocket) -> None:
                 await websocket.send_json(snapshot.to_message())
                 last_iteration = snapshot.iteration
 
-            if current_status in _TERMINAL_STATUSES:
-                # Po zakończonej sesji wyślij ostatni stan i zamknij strumień.
-                await websocket.send_json({"type": "status", **state})
-                break
-
+            # Uwaga: po zakończeniu sesji NIE zamykamy strumienia. Zamknięcie powodowało
+            # pętlę reconnectów po stronie aplikacji (hook łączy się ponownie po każdym
+            # close, a licznik backoffu zeruje się po udanym onopen). Status końcowy
+            # poleciał już wyżej przy zmianie stanu; socket zostaje gotowy na kolejny start.
             await asyncio.sleep(interval)
     except WebSocketDisconnect:
         LOGGER.info("WebSocket /exploration/stream disconnected.")
