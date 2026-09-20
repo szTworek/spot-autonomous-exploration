@@ -19,16 +19,6 @@ function isStreamMessage(value: unknown): value is StreamMessage {
   return candidate.type === 'status' || candidate.type === 'snapshot';
 }
 
-function statusFromSnapshot(snapshot: SnapshotMessage): StatusMessage {
-  return {
-    type: 'status',
-    status: snapshot.status,
-    running: snapshot.status === 'connecting' || snapshot.status === 'running',
-    iteration: snapshot.iteration,
-    error: snapshot.status === 'error' ? snapshot.message : null,
-  };
-}
-
 export function useExplorationStream() {
   const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState<StatusMessage>(INITIAL_STATUS);
@@ -79,8 +69,10 @@ export function useExplorationStream() {
             setStatus(parsed);
             return;
           }
+          // Tylko wiadomości typu "status" decydują o stanie sesji. Snapshot niesie
+          // własne pole status, ale bywa nieaktualne (patrz komentarz w routers/exploration.py),
+          // a wyprowadzanie z niego stanu potrafiło zablokować przycisk Start po Stopie.
           setSnapshot(parsed);
-          setStatus(statusFromSnapshot(parsed));
         } catch (error) {
           console.error('[exploration-stream] Invalid message', error);
         }

@@ -79,7 +79,9 @@ async def stream_exploration(websocket: WebSocket) -> None:
 
     try:
         # Status początkowy, by frontend od razu wiedział, w jakim stanie jest backend.
-        await websocket.send_json({"type": "status", **_status_payload()})
+        initial = _status_payload()
+        await websocket.send_json({"type": "status", **initial})
+        last_status = initial["status"]
 
         while True:
             state = _status_payload()
@@ -91,7 +93,14 @@ async def stream_exploration(websocket: WebSocket) -> None:
 
             snapshot = manager.get_latest_snapshot()
             if snapshot is not None and snapshot.iteration != last_iteration:
-                await websocket.send_json(snapshot.to_message())
+                # Snapshot niesie status zamrożony w chwili publikacji przez silnik, więc
+                # bywa nieaktualny — np. po Stopie ostatnia opublikowana klatka wciąż mówi
+                # "running". Stemplujemy ją stanem autorytatywnym, inaczej frontend cofa
+                # się do "running" i blokuje przycisk Start (także po reconnectcie, bo ten
+                # sam stary snapshot jest odtwarzany każdemu nowemu klientowi).
+                message = snapshot.to_message()
+                message["status"] = current_status
+                await websocket.send_json(message)
                 last_iteration = snapshot.iteration
 
             # Uwaga: po zakończeniu sesji NIE zamykamy strumienia. Zamknięcie powodowało
