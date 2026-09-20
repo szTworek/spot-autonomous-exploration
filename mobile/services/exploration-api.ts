@@ -28,6 +28,7 @@ async function parseResponse(response: Response): Promise<StatusMessage> {
     running: Boolean(data.running),
     iteration: Number(data.iteration ?? 0),
     error: data.error ?? null,
+    mode: data.mode === 'mock' || data.mode === 'real' ? data.mode : undefined,
   };
 }
 
