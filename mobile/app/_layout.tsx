@@ -3,6 +3,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
 
+import { MissionProvider } from '@/hooks/use-mission';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 
 export default function RootLayout() {
@@ -10,8 +11,14 @@ export default function RootLayout() {
 
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <Stack screenOptions={{ headerShown: false }} />
-      <StatusBar style="auto" />
+      <MissionProvider>
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: '#111827' } }}>
+          <Stack.Screen name="index" />
+          <Stack.Screen name="find-object" />
+          <Stack.Screen name="mission" />
+        </Stack>
+      </MissionProvider>
+      <StatusBar style="light" />
     </ThemeProvider>
   );
 }
