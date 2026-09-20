@@ -69,10 +69,20 @@ export default function FindObjectScreen() {
 
   const hasPhoto = targetPhoto !== null;
 
+  function goToMenu() {
+    // Po odświeżeniu strony nie ma historii nawigacji — wtedy router.back()
+    // nic by nie zrobiło, więc wracamy do menu jawnie.
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  }
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton} accessibilityLabel="Wróć">
+        <Pressable onPress={goToMenu} style={styles.backButton} accessibilityLabel="Wróć">
           <Text style={styles.backGlyph}>‹</Text>
         </Pressable>
         <View style={styles.headerText}>

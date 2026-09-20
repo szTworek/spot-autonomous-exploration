@@ -66,9 +66,20 @@ export default function MissionScreen() {
     }
   }
 
+  function goToMenu() {
+    // Wejście wprost na /mission (odświeżenie strony, wklejony link) nie zostawia
+    // historii nawigacji, więc router.back() byłby pustą operacją i przycisk
+    // wyglądałby na zepsuty. W takim razie wracamy do menu jawnie.
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  }
+
   async function handleBack() {
     if (!active) {
-      router.back();
+      goToMenu();
       return;
     }
     const confirmed = await confirmAction(
@@ -85,7 +96,7 @@ export default function MissionScreen() {
     } catch {
       // Wracamy mimo błędu — aktualny stan i tak przyjdzie strumieniem.
     }
-    router.back();
+    goToMenu();
   }
 
   function openDiagnostics() {
