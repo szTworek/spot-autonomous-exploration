@@ -16,7 +16,14 @@ from starlette.concurrency import run_in_threadpool
 
 from services.autonomous_exploration.manager import manager
 from services.camera_mapping.projection import ViewProjection
-from services.camera_mapping.render import overlay_image, to_png, topdown_image, view_jpeg
+from services.camera_mapping.render import (
+    colour_layer_overlay,
+    overlay_image,
+    probability_layer_overlay,
+    to_png,
+    topdown_image,
+    view_jpeg,
+)
 from services.camera_mapping.worker import CameraMappingState, CameraMappingWorker
 
 router = APIRouter(prefix="/exploration/camera", tags=["camera"])
@@ -70,21 +77,34 @@ async def camera_status() -> dict:
 
 @router.get("/topdown.png")
 async def camera_topdown(
+    layer: str = Query("colour", pattern="^(colour|probability)$"),
     mark_row: Optional[int] = None,
     mark_col: Optional[int] = None,
     crop: bool = True,
 ) -> Response:
-    """Siatka zajętości (paleta aplikacji, +y w górę) z kolorami kamer, robotem i osiami kamer."""
+    """Siatka zajętości (paleta aplikacji, +y w górę) z warstwą z kamer, robotem i osiami kamer.
+
+    layer=colour: kolory zdjęć; layer=probability: P(obiekt) komórek (niebieski 0 -> czerwony 1).
+    """
     worker = _worker()
     state = _state(worker)
+    if layer == "probability":
+        if state.probability is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Brak warstwy P(obiekt) — sprawdź object_probability w /exploration/camera/status.",
+            )
+        overlay, weight = probability_layer_overlay(state.probability, state.probability_observed)
+    else:
+        overlay, weight = colour_layer_overlay(state.colour, state.observed)
 
     def render() -> bytes:
         cameras = {name: p.view.odom_T_cam for name, p in state.projections.items()}
         image = topdown_image(
             state.grid,
             worker.latest_cell_map(),
-            state.colour,
-            state.observed,
+            overlay,
+            weight,
             cameras,
             state.robot_xy,
             _mark(mark_row, mark_col),
@@ -104,16 +124,23 @@ async def camera_image(source: str) -> Response:
 @router.get("/{source}/overlay.png")
 async def camera_overlay(
     source: str,
-    mode: str = Query("occupancy", pattern="^(occupancy|grid)$"),
+    mode: str = Query("occupancy", pattern="^(occupancy|grid|probability)$"),
     mark_row: Optional[int] = None,
     mark_col: Optional[int] = None,
     u: Optional[int] = None,
     v: Optional[int] = None,
 ) -> Response:
-    """Zdjęcie zabarwione wg komórki każdego piksela: occupancy = stan komórki, grid = siatka w obrazie."""
+    """Zdjęcie z nakładką: occupancy = stan komórki piksela, grid = siatka w obrazie,
+    probability = mapa P(obiekt) z modelu."""
     worker = _worker()
     state = _state(worker)
     projection = _projection(state, source)
+    probability = state.probabilities.get(source)
+    if mode == "probability" and probability is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Brak mapy P(obiekt) — sprawdź object_probability w /exploration/camera/status.",
+        )
 
     def render() -> bytes:
         image = overlay_image(
@@ -123,6 +150,7 @@ async def camera_overlay(
             mode=mode,
             mark_cell=_mark(mark_row, mark_col),
             mark_pixel=(u, v) if u is not None and v is not None else None,
+            probability=probability,
         )
         return to_png(image)
 
@@ -171,9 +199,13 @@ img{border:1px solid #3f3f46;max-width:100%;display:block}
 pre{background:#27272a;padding:8px;white-space:pre-wrap;margin:0 0 8px}
 </style></head><body>
 <h2>Camera mapping (PoC)</h2>
-<p>Mode <select id="mode">
+<p>Map layer <select id="layer">
+<option value="colour">camera colours</option>
+<option value="probability">P(object): blue 0 &rarr; red 1</option>
+</select> Camera mode <select id="mode">
 <option value="occupancy">occupancy: green FREE, red OCCUPIED, blue UNKNOWN</option>
 <option value="grid">grid: map cells + 1 m lines drawn into the image</option>
+<option value="probability">P(object) heatmap</option>
 </select> <label><input type="checkbox" id="auto" checked> auto refresh</label>
 &mdash; click a camera image to project that pixel onto the grid (magenta = that cell).</p>
 <div class="row"><img id="topdown" alt="no data yet">
@@ -181,17 +213,20 @@ pre{background:#27272a;padding:8px;white-space:pre-wrap;margin:0 0 8px}
 <div class="row" id="cams" style="margin-top:16px"></div>
 <script>
 const base = location.pathname.replace(/\\/view$/, '');
+const query = new URLSearchParams(location.search);  // np. ?layer=probability&mode=probability
+for (const id of ['layer', 'mode']) { if (query.get(id)) document.getElementById(id).value = query.get(id); }
 let mark = null, clicked = {};
 async function refresh() {
   const t = Date.now();
   const st = await fetch(base + '/status').then(r => r.ok ? r.json() : null).catch(() => null);
   document.getElementById('status').textContent = st ? JSON.stringify({
     cycle: st.cycle, rate_hz: st.rate_hz, last_cycle: st.last_cycle, observed_cells: st.observed_cells,
-    match_last: st.match_last, match_running: st.match_running, errors_total: st.errors_total,
-    last_error: st.last_error}, null, 1) : 'Camera mapping not running - start exploration.';
+    match_last: st.match_last, match_running: st.match_running, object_probability: st.object_probability,
+    errors_total: st.errors_total, last_error: st.last_error}, null, 1) : 'Camera mapping not running - start exploration.';
   if (!st || !st.cycle) return;
   const m = mark ? `&mark_row=${mark.row}&mark_col=${mark.col}` : '';
-  document.getElementById('topdown').src = `${base}/topdown.png?t=${t}${m}`;
+  const layer = document.getElementById('layer').value;
+  document.getElementById('topdown').src = `${base}/topdown.png?layer=${layer}&t=${t}${m}`;
   const mode = document.getElementById('mode').value;
   for (const name of st.last_cycle.cameras_ok) {
     let img = document.getElementById('cam-' + name);
@@ -221,6 +256,7 @@ async function project(name, img, e) {
   refresh();
 }
 document.getElementById('mode').onchange = refresh;
+document.getElementById('layer').onchange = refresh;
 setInterval(() => { if (document.getElementById('auto').checked) refresh(); }, 2000);
 refresh();
 </script></body></html>

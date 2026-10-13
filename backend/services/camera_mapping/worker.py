@@ -10,7 +10,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from dataclasses import dataclass
+from pathlib import Path
+from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 import numpy as np
@@ -20,7 +21,7 @@ from bosdyn.client.frame_helpers import GROUND_PLANE_FRAME_NAME, ODOM_FRAME_NAME
 
 from services.autonomous_exploration.cell_constants import FREE, OCCUPIED, UNKNOWN
 
-from .layers import OBSTACLE_MAX_HEIGHT_M, ColourLayer, MatchStats, match_metric
+from .layers import OBSTACLE_MAX_HEIGHT_M, ColourLayer, MatchStats, ProbabilityLayer, match_metric
 from .projection import GridSpec, ViewProjection, pixel_ray_odom, project_pixel, project_view
 from .spot_capture import capture_responses, responses_to_views
 
@@ -44,6 +45,7 @@ class CameraMappingConfig:
     min_depth: float = 0.3
     max_depth: float = 3.5
     timeout: float = 10.0
+    object_model_path: Optional[str] = None  # object_model.pkl z prob_map_poc; None = bez P(obiekt)
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,9 @@ class CameraMappingState:
     floor_z: Optional[float]  # wysokość podłogi w odom (z gpe)
     robot_xy: Optional[tuple[float, float]]
     match: Optional[MatchStats]
+    probabilities: dict[str, np.ndarray] = field(default_factory=dict)  # kamera -> (H, W) P(obiekt)
+    probability: Optional[np.ndarray] = None  # (size, size) P(obiekt) komórek
+    probability_observed: Optional[np.ndarray] = None
 
 
 class CameraMappingWorker(threading.Thread):
@@ -71,7 +76,10 @@ class CameraMappingWorker(threading.Thread):
         grid: GridSpec,
         get_cell_map: Callable[[], Optional[np.ndarray]],
         config: CameraMappingConfig,
+        probability_model: Optional[Any] = None,
     ) -> None:
+        """probability_model: obiekt z predict_pixels(rgb) -> (H, W) P(obiekt); jeśli None, a w
+        config jest object_model_path, model ładuje się leniwie w wątku (torch jest opcjonalny)."""
         super().__init__(name="camera-mapping", daemon=True)
         self.grid = grid
         self.config = config
@@ -83,6 +91,14 @@ class CameraMappingWorker(threading.Thread):
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._colour = ColourLayer(grid.size)
+        self._probability_model = probability_model
+        self._probability = ProbabilityLayer(grid.size)
+        self._probability_status: dict[str, Any] = {
+            "enabled": probability_model is not None,
+            "model": config.object_model_path,
+            "device": getattr(probability_model, "device", None),
+            "error": None,
+        }
         self._state: Optional[CameraMappingState] = None
         self._cycle = 0
         self._errors = 0
@@ -127,6 +143,7 @@ class CameraMappingWorker(threading.Thread):
                     "resolution": self.grid.resolution,
                     "size": self.grid.size,
                 },
+                "object_probability": dict(self._probability_status),
                 **self._stats,
             }
         status["match_running"] = {
@@ -147,6 +164,8 @@ class CameraMappingWorker(threading.Thread):
             self.config.min_depth,
             self.config.max_depth,
         )
+        if self._probability_model is None and self.config.object_model_path:
+            self._load_probability_model()
         while not self._stop_event.is_set():
             started = time.perf_counter()
             try:
@@ -170,8 +189,10 @@ class CameraMappingWorker(threading.Thread):
         cell_map = self._get_cell_map()
 
         projections: dict[str, ViewProjection] = {}
+        probabilities: dict[str, np.ndarray] = {}
         per_camera: dict[str, dict] = {}
-        rows_parts, cols_parts, z_parts, rgb_parts = [], [], [], []
+        rows_parts, cols_parts, z_parts, rgb_parts, p_parts = [], [], [], [], []
+        inference_s = 0.0
         for view in views:
             projection = project_view(view, self.grid, self.config.min_depth, self.config.max_depth)
             projections[view.source] = projection
@@ -187,6 +208,13 @@ class CameraMappingWorker(threading.Thread):
                 "points_on_map": int(keep.sum()),
                 "acquisition_time": view.acquisition_time,
             }
+            if self._probability_model is not None:
+                inference_started = time.perf_counter()
+                pixel_probability = self._probability_model.predict_pixels(view.rgb)
+                inference_s += time.perf_counter() - inference_started
+                probabilities[view.source] = pixel_probability
+                p_parts.append(pixel_probability[projection.v[keep], projection.u[keep]])
+                per_camera[view.source]["max_probability"] = round(float(pixel_probability.max()), 3)
 
         rows = np.concatenate(rows_parts) if rows_parts else np.zeros(0, dtype=np.int64)
         cols = np.concatenate(cols_parts) if cols_parts else np.zeros(0, dtype=np.int64)
@@ -194,6 +222,10 @@ class CameraMappingWorker(threading.Thread):
         rgb = np.concatenate(rgb_parts) if rgb_parts else np.zeros((0, 3), dtype=np.uint8)
 
         updated_cells = self._colour.update(rows, cols, z, rgb, stamp=time.time())
+        probability = probability_observed = None
+        if self._probability_model is not None:
+            self._probability.update(rows, cols, np.concatenate(p_parts) if p_parts else np.zeros(0))
+            probability, probability_observed = self._probability.image()
         match = None
         if cell_map is not None and floor_z is not None and rows.size:
             match = match_metric(rows, cols, z - floor_z, cell_map)
@@ -223,6 +255,9 @@ class CameraMappingWorker(threading.Thread):
                 floor_z=floor_z,
                 robot_xy=robot_xy,
                 match=match,
+                probabilities=probabilities,
+                probability=probability,
+                probability_observed=probability_observed,
             )
             self._stats = {
                 "last_cycle": {
@@ -232,12 +267,41 @@ class CameraMappingWorker(threading.Thread):
                     "cameras_ok": sorted(projections),
                     "errors": capture_errors + decode_errors,
                     "updated_cells": updated_cells,
+                    "inference_ms": round(inference_s * 1000, 1) if self._probability_model is not None else None,
                     "floor_z": round(floor_z, 3) if floor_z is not None else None,
                 },
                 "cameras": per_camera,
                 "observed_cells": int(observed.sum()),
                 "match_last": match.to_dict() if match is not None else None,
             }
+
+    def _load_probability_model(self) -> None:
+        """Ładuje model P(obiekt) w tym wątku (DINOv2 ładuje się kilka sekund — nie blokuje silnika)."""
+        path = self.config.object_model_path
+        if not Path(path).is_file():
+            self._set_probability_error(f"Brak pliku modelu: {path}")
+            return
+        try:
+            from services.object_probability.estimator import ObjectProbabilityModel  # torch jest opcjonalny
+        except ImportError as exc:
+            self._set_probability_error(f"Brak zależności wizyjnych (requirements-vision.txt): {exc}")
+            return
+        started = time.perf_counter()
+        try:
+            model = ObjectProbabilityModel(path)
+        except Exception as exc:  # noqa: BLE001 - bez modelu działa reszta mapowania
+            LOGGER.exception("Nie udało się załadować modelu P(obiekt).")
+            self._set_probability_error(f"{type(exc).__name__}: {exc}")
+            return
+        LOGGER.info("Model P(obiekt) załadowany (%s, %.1f s).", model.device, time.perf_counter() - started)
+        with self._lock:
+            self._probability_model = model
+            self._probability_status.update(enabled=True, device=model.device, error=None)
+
+    def _set_probability_error(self, error: str) -> None:
+        LOGGER.warning("P(obiekt) wyłączone: %s", error)
+        with self._lock:
+            self._probability_status.update(enabled=False, error=error)
 
     def _accumulate_match(self, match: MatchStats) -> None:
         totals = self._match_totals
@@ -296,6 +360,11 @@ class CameraMappingWorker(threading.Thread):
 
         row, col, inside = state.grid.xy_to_rowcol(point[0], point[1])
         row, col, inside = int(row), int(col), bool(inside)
+        pixel_probability = state.probabilities.get(source)
+        if pixel_probability is not None:
+            result["pixel_probability"] = round(float(pixel_probability[v, u]), 3)
+            if inside and state.probability is not None and state.probability_observed[row, col]:
+                result["cell_probability"] = round(float(state.probability[row, col]), 3)
         cell_map = self.latest_cell_map()
         occupancy = CELL_NAMES.get(int(cell_map[row, col])) if inside and cell_map is not None else None
         result.update(

@@ -1,0 +1,10 @@
+# Opcjonalne: warstwa P(obiekt) (DINOv2) w wątku kamer — services/object_probability.
+# Bez tych pakietów backend działa, a wątek kamer mapuje tylko kolory.
+#
+# PyTorch z CUDA instaluje się osobno (inny indeks pakietów):
+#   pip install --index-url https://download.pytorch.org/whl/cu124 torch==2.5.1
+# potem:
+#   pip install -r requirements-vision.txt
+transformers==4.49.0
+huggingface_hub==0.29.1
+safetensors==0.4.5

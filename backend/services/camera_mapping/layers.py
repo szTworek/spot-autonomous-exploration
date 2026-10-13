@@ -62,6 +62,43 @@ class ColourLayer:
         return np.clip(self.rgb, 0, 255).astype(np.uint8), self.observed.copy()
 
 
+class ProbabilityLayer:
+    """P(obiekt) dla każdej komórki siatki (z mapy prawdopodobieństwa obrazu, object_probability).
+
+    W cyklu komórka dostaje maksimum P swoich pikseli — mały obiekt nie ginie wśród pikseli
+    podłogi w tej samej komórce. Potem EMA z poprzednią wartością: kolejne obserwacje bez obiektu
+    stopniowo obniżają P (komórka "przeszukana"), a pojedynczy fałszywy alarm wygasa.
+    """
+
+    def __init__(self, size: int, alpha: float = 0.5) -> None:
+        self.size = size
+        self.alpha = alpha
+        self.probability = np.zeros((size, size), dtype=np.float32)
+        self.observed = np.zeros((size, size), dtype=bool)
+
+    def update(self, rows: np.ndarray, cols: np.ndarray, values: np.ndarray) -> int:
+        """values: P pikseli trafiających w komórki (rows, cols); zwraca liczbę komórek."""
+        if rows.size == 0:
+            return 0
+        flat = rows.astype(np.int64) * self.size + cols.astype(np.int64)
+        cycle_max = np.full(self.size * self.size, -1.0, dtype=np.float32)
+        np.maximum.at(cycle_max, flat, values.astype(np.float32))
+        cells = np.nonzero(cycle_max >= 0.0)[0]
+        new = cycle_max[cells]
+
+        probability = self.probability.reshape(-1)
+        observed = self.observed.reshape(-1)
+        probability[cells] = np.where(
+            observed[cells], (1.0 - self.alpha) * probability[cells] + self.alpha * new, new
+        )
+        observed[cells] = True
+        return int(cells.size)
+
+    def image(self) -> tuple[np.ndarray, np.ndarray]:
+        """(P [size, size] float32, maska obserwowanych komórek) — kopie."""
+        return self.probability.copy(), self.observed.copy()
+
+
 def dilate(mask: np.ndarray, radius: int) -> np.ndarray:
     """Dylatacja 8-sąsiedztwem (wektorowo; planner.inflate_obstacles jest pętlą Pythona)."""
     out = mask.astype(bool).copy()

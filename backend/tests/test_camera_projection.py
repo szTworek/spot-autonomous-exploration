@@ -30,7 +30,7 @@ from services.camera_mapping.projection import (
     project_pixel,
     project_view,
 )
-from services.camera_mapping.render import overlay_image, to_png, topdown_image
+from services.camera_mapping.render import colour_layer_overlay, overlay_image, to_png, topdown_image
 from services.camera_mapping.spot_capture import responses_to_views
 from services.camera_mapping.worker import CameraMappingConfig, CameraMappingWorker
 
@@ -383,9 +383,8 @@ class WorkerTest(unittest.TestCase):
         worker = self._worker()
         state = worker.get_state()
         cameras = {name: p.view.odom_T_cam for name, p in state.projections.items()}
-        topdown = to_png(
-            topdown_image(state.grid, _occupancy(), state.colour, state.observed, cameras, state.robot_xy, (50, 30))
-        )
+        overlay, weight = colour_layer_overlay(state.colour, state.observed)
+        topdown = to_png(topdown_image(state.grid, _occupancy(), overlay, weight, cameras, state.robot_xy, (50, 30)))
         projection = state.projections["frontleft"]
         for mode in ("occupancy", "grid"):
             overlay = to_png(overlay_image(projection, GRID, _occupancy(), mode=mode, mark_cell=(50, 30), mark_pixel=(5, 5)))

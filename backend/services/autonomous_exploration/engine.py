@@ -13,6 +13,7 @@ import math
 import threading
 import time
 from collections import deque
+from pathlib import Path
 from typing import Optional
 
 import numpy as np
@@ -64,6 +65,8 @@ from .spot_client import (
 )
 
 LOGGER = logging.getLogger(__name__)
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 # Statusy sesji.
 STATUS_IDLE = "idle"
@@ -265,6 +268,12 @@ class ExplorationEngine:
             LOGGER.warning("Brak usługi ray-cast — kliknięcia bez głębi nie będą rzutowane.")
             ray_cast_client = None
 
+        object_model_path = None
+        if params.object_probability:
+            object_model_path = Path(params.object_model_path)
+            if not object_model_path.is_absolute():
+                object_model_path = BACKEND_DIR / object_model_path
+
         grid = GridSpec(float(origin_xy[0]), float(origin_xy[1]), params.half_extent, params.resolution)
         worker = CameraMappingWorker(
             image_client,
@@ -277,6 +286,7 @@ class ExplorationEngine:
                 period=params.camera_period,
                 min_depth=params.camera_min_depth,
                 max_depth=params.camera_max_depth,
+                object_model_path=str(object_model_path) if object_model_path else None,
             ),
         )
         with self._lock:
@@ -568,8 +578,28 @@ class ExplorationEngine:
                                 len(goals),
                                 start_ij,
                             )
-                            if not params.dry_run:
-                                stop_robot(command_client)
+                            if params.dry_run:
+                                # Dry-run nie rusza robota, więc brak ścieżki nie kończy mapowania
+                                # (siatka i wątek kamer działają dalej); ponowna próba w kolejnej iteracji.
+                                self._publish(
+                                    self._build_snapshot(
+                                        iteration,
+                                        STATUS_RUNNING,
+                                        cell_map,
+                                        origin_xy,
+                                        map_extent,
+                                        body_xy,
+                                        yaw,
+                                        trajectory,
+                                        None,
+                                        None,
+                                        path_inflation_cells,
+                                        message="Dry-run: brak ścieżki do frontierów — mapowanie trwa.",
+                                    )
+                                )
+                                time.sleep(params.period)
+                                continue
+                            stop_robot(command_client)
                             self._set_status(
                                 STATUS_ERROR, error="Brak osiągalnej ścieżki do frontierów."
                             )
