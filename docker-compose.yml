@@ -1,0 +1,34 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+    networks:
+      - inzynierka_net
+
+  mobile:
+    build:
+      context: ./mobile
+      dockerfile: Dockerfile
+    ports:
+      - "8081:8081"
+    environment:
+      # TUTAJ PODAJESZ ADRES HOTSPOTU LAPTOPA
+      - REACT_NATIVE_PACKAGER_HOSTNAME=192.168.137.1
+      - EXPO_OFFLINE=1
+      - EXPO_ROUTER_DISABLE_RN_NAVIGATION_CHECK=1
+      - EXPO_PUBLIC_API_URL=http://192.168.137.1:8000
+    restart: unless-stopped
+    depends_on:
+      - backend
+    networks:
+      - inzynierka_net
+
+networks:
+  inzynierka_net:
+    driver: bridge
