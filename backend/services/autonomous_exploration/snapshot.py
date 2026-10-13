@@ -60,6 +60,8 @@ class MapSnapshot:
     path_inflation_cells: int = 0
     grid: Optional[dict] = None
     message: Optional[str] = None
+    # Surowa kopia siatki dla wątku kamer (nie jest wysyłana na WebSocket).
+    cells: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
 
     def to_message(self) -> dict:
         return {

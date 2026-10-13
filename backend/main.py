@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import get_settings
-from routers import diagnostics, exploration
+from routers import camera, diagnostics, exploration
 from services.autonomous_exploration.manager import manager
 
 LOGGER = logging.getLogger("uvicorn.error")
@@ -52,6 +52,7 @@ app.add_middleware(
 )
 
 app.include_router(exploration.router)
+app.include_router(camera.router)
 app.include_router(diagnostics.router)
 
 
