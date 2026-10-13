@@ -1,4 +1,4 @@
-"""Obrazy debugowe (PNG): widok z góry siatki z kolorami kamer i nakładki na zdjęcia.
+"""Obrazy debugowe (PNG): widok z góry siatki z warstwą z kamer i nakładki na zdjęcia.
 
 Widok z góry ma tę samą orientację (+y w górę, wiersze odwrócone) i paletę co mapa w aplikacji
 (mobile/lib/decode-snapshot.ts), więc oba obrazy da się porównać 1:1.
@@ -54,6 +54,31 @@ def view_jpeg(view: CameraView) -> bytes:
     return buffer.getvalue()
 
 
+def heat_colours(values: np.ndarray) -> np.ndarray:
+    """P w [0, 1] -> kolory jak JET (niebieski = 0, czerwony = 1), uint8 [..., 3]."""
+    v = np.clip(values, 0.0, 1.0)[..., None]
+    rgb = np.concatenate(
+        [np.clip(1.5 - np.abs(4.0 * v - 3.0), 0, 1),
+         np.clip(1.5 - np.abs(4.0 * v - 2.0), 0, 1),
+         np.clip(1.5 - np.abs(4.0 * v - 1.0), 0, 1)],
+        axis=-1,
+    )
+    return (rgb * 255).astype(np.uint8)
+
+
+def colour_layer_overlay(colour: np.ndarray, observed: np.ndarray, weight: float = 0.7) -> tuple[np.ndarray, np.ndarray]:
+    """(kolory, waga) warstwy kolorów kamer dla topdown_image."""
+    return colour, observed * weight
+
+
+def probability_layer_overlay(
+    probability: np.ndarray, observed: np.ndarray, weight: float = 0.8
+) -> tuple[np.ndarray, np.ndarray]:
+    """(kolory, waga) warstwy P(obiekt): obserwowane komórki z P ~ 0 też są widoczne (niebieskie
+    = "przeszukane, nie ma"), nieobserwowane zostają w kolorze siatki zajętości."""
+    return heat_colours(probability), observed * weight
+
+
 def occupancy_rgb(cell_map: Optional[np.ndarray], size: int) -> np.ndarray:
     if cell_map is None:
         return np.full((size, size, 3), PALETTE[UNKNOWN], dtype=np.uint8)
@@ -64,30 +89,32 @@ def occupancy_rgb(cell_map: Optional[np.ndarray], size: int) -> np.ndarray:
 def topdown_image(
     grid: GridSpec,
     cell_map: Optional[np.ndarray],
-    colour: Optional[np.ndarray],
-    observed: Optional[np.ndarray],
+    overlay: Optional[np.ndarray],
+    overlay_weight: Optional[np.ndarray],
     cameras: dict[str, np.ndarray],
     robot_xy: Optional[tuple[float, float]] = None,
     mark: Optional[tuple[int, int]] = None,
-    colour_weight: float = 0.7,
     crop: bool = True,
     margin_m: float = 1.5,
 ) -> Image.Image:
-    """Siatka zajętości + kolory kamer (tam, gdzie były obserwacje) + robot i osie kamer.
+    """Siatka zajętości + warstwa z kamer (colour_layer_overlay / probability_layer_overlay)
+    + robot i osie kamer.
 
+    overlay: (size, size, 3) kolory warstwy; overlay_weight: (size, size) waga mieszania 0-1;
     cameras: nazwa -> odom_T_cam (4x4); mark: (row, col) komórki do wyróżnienia.
     """
     size = grid.size
     base = occupancy_rgb(cell_map, size).astype(np.float32)
-    if colour is not None and observed is not None and observed.any():
-        base[observed] = (1.0 - colour_weight) * base[observed] + colour_weight * colour[observed]
+    if overlay is not None and overlay_weight is not None:
+        weight = overlay_weight.astype(np.float32)[..., None]
+        base = (1.0 - weight) * base + weight * overlay.astype(np.float32)
     pixels = base.astype(np.uint8)
 
     row0, row1, col0, col1 = 0, size, 0, size
     if crop:
         known = np.zeros((size, size), dtype=bool)
-        if observed is not None:
-            known |= observed
+        if overlay_weight is not None:
+            known |= overlay_weight > 0
         if cell_map is not None:
             known |= cell_map != UNKNOWN
         if known.any():
@@ -142,17 +169,24 @@ def overlay_image(
     alpha: float = 0.45,
     mark_cell: Optional[tuple[int, int]] = None,
     mark_pixel: Optional[tuple[int, int]] = None,
+    probability: Optional[np.ndarray] = None,
 ) -> Image.Image:
-    """Zdjęcie z kamery, na którym każdy piksel z głębią jest zabarwiony wg swojej komórki.
+    """Zdjęcie z kamery z nakładką.
 
-    mode="occupancy": kolor = stan komórki w siatce zajętości (FREE / OCCUPIED / UNKNOWN),
-    mode="grid": szachownica komórek + mocne linie co 1 m — siatka mapy narysowana w obrazie.
+    mode="occupancy": każdy piksel z głębią zabarwiony wg stanu swojej komórki (FREE / OCCUPIED / UNKNOWN),
+    mode="grid": szachownica komórek + mocne linie co 1 m — siatka mapy narysowana w obrazie,
+    mode="probability": mapa P(obiekt) (H, W); krycie rośnie z P, jak w prob_map_poc.
     """
     out = projection.view.rgb.astype(np.float32).copy()
     index = projection.cell_index
     valid = index >= 0
 
-    if mode == "grid":
+    if mode == "probability":
+        if probability is None:
+            raise ValueError("Brak mapy P(obiekt) dla tego zdjęcia.")
+        weight = 0.6 * np.clip(probability, 0.0, 1.0)[..., None]
+        out = (1.0 - weight) * out + weight * heat_colours(probability).astype(np.float32)
+    elif mode == "grid":
         rows = np.where(valid, index // grid.size, 0)
         cols = np.where(valid, index % grid.size, 0)
         per_metre = max(1, int(round(1.0 / grid.resolution)))

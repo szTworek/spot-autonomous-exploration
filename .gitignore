@@ -18,3 +18,6 @@ spot_camera_check/
 # --- OS ---
 .DS_Store
 Thumbs.db
+
+# --- Modele (artefakty budowane w prob_map_poc) ---
+backend/models/*.pkl

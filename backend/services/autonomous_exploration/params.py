@@ -52,3 +52,12 @@ class ExplorationParams(BaseModel):
     camera_max_depth: float = Field(
         default=3.5, gt=0.0, description="Max. głębia punktu [m] (zasięg stereo ~4 m)."
     )
+    object_probability: bool = Field(
+        default=True,
+        description="P(obiekt) z modelu prob_map_poc dla każdego piksela -> warstwa siatki "
+        "(wymaga requirements-vision.txt; bez nich wątek kamer działa tylko z kolorem).",
+    )
+    object_model_path: str = Field(
+        default="models/object_model.pkl",
+        description="Plik object_model.pkl (ścieżka względna liczona od katalogu backend/).",
+    )
