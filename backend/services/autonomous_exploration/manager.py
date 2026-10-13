@@ -15,6 +15,8 @@ from .engine import (
     STATUS_RUNNING,
     ExplorationEngine,
 )
+from services.camera_mapping.worker import CameraMappingWorker
+
 from .params import ExplorationParams
 from .snapshot import MapSnapshot
 
@@ -114,6 +116,14 @@ class ExplorationManager:
         if engine is None:
             return None
         return engine.get_latest_snapshot()
+
+    def get_camera_worker(self) -> Optional[CameraMappingWorker]:
+        """Wątek kamer bieżącej (lub ostatniej) sesji — po zakończeniu zostają jego ostatnie dane."""
+        with self._lock:
+            engine = self._engine
+        if engine is None:
+            return None
+        return engine.camera_worker
 
 
 # Singleton współdzielony przez routery.

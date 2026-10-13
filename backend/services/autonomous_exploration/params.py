@@ -40,3 +40,15 @@ class ExplorationParams(BaseModel):
         description="Bez power/stand/wysyłania prędkości — tylko mapa i logika (nadal lease + sieć).",
     )
     verbose: bool = Field(default=False, description="Szczegółowe logowanie SDK / pętli.")
+
+    # --- Mapowanie kamer (osobny wątek: kolor + głębia -> komórki tej samej siatki) ---
+    camera_mapping: bool = Field(default=True, description="Uruchom wątek mapowania kamer.")
+    camera_period: float = Field(default=1.0, gt=0.0, description="Okres cyklu kamer [s].")
+    camera_sources: list[str] = Field(
+        default_factory=lambda: ["frontleft", "frontright", "left", "right", "back"],
+        description="Kamery (źródła <kamera>_fisheye_image + <kamera>_depth_in_visual_frame).",
+    )
+    camera_min_depth: float = Field(default=0.3, gt=0.0, description="Min. głębia punktu [m].")
+    camera_max_depth: float = Field(
+        default=3.5, gt=0.0, description="Max. głębia punktu [m] (zasięg stereo ~4 m)."
+    )

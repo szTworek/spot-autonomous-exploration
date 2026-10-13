@@ -26,10 +26,15 @@ from bosdyn.client.frame_helpers import (
     VISION_FRAME_NAME,
     get_a_tform_b,
 )
+from bosdyn.client.image import ImageClient
 from bosdyn.client.lease import LeaseClient, LeaseKeepAlive
 from bosdyn.client.local_grid import LocalGridClient
+from bosdyn.client.ray_cast import RayCastClient
 from bosdyn.client.robot_command import RobotCommandClient
 from bosdyn.client.robot_state import RobotStateClient
+
+from services.camera_mapping.projection import GridSpec
+from services.camera_mapping.worker import CameraMappingConfig, CameraMappingWorker
 
 from .cell_constants import (
     FREE,
@@ -211,6 +216,7 @@ class ExplorationEngine:
         self._iteration = 0
         self._error: Optional[str] = None
         self._latest: Optional[MapSnapshot] = None
+        self._camera_worker: Optional[CameraMappingWorker] = None
 
     # --- API stanu (thread-safe) ---
 
@@ -235,6 +241,56 @@ class ExplorationEngine:
     def get_latest_snapshot(self) -> Optional[MapSnapshot]:
         with self._lock:
             return self._latest
+
+    @property
+    def camera_worker(self) -> Optional[CameraMappingWorker]:
+        with self._lock:
+            return self._camera_worker
+
+    def _latest_cells(self) -> Optional[np.ndarray]:
+        snapshot = self.get_latest_snapshot()
+        return snapshot.cells if snapshot is not None else None
+
+    def _start_camera_worker(self, robot, robot_state_client: RobotStateClient, origin_xy: np.ndarray) -> None:
+        """Wątek kamer startuje, gdy znany jest origin mapy — dostaje dokładnie tę samą geometrię siatki."""
+        params = self.params
+        try:
+            image_client = robot.ensure_client(ImageClient.default_service_name)
+        except Exception:  # noqa: BLE001 - brak kamer nie może zatrzymać eksploracji
+            LOGGER.exception("Brak klienta obrazów — mapowanie kamer wyłączone.")
+            return
+        try:
+            ray_cast_client = robot.ensure_client(RayCastClient.default_service_name)
+        except Exception:  # noqa: BLE001
+            LOGGER.warning("Brak usługi ray-cast — kliknięcia bez głębi nie będą rzutowane.")
+            ray_cast_client = None
+
+        grid = GridSpec(float(origin_xy[0]), float(origin_xy[1]), params.half_extent, params.resolution)
+        worker = CameraMappingWorker(
+            image_client,
+            ray_cast_client,
+            robot_state_client,
+            grid,
+            self._latest_cells,
+            CameraMappingConfig(
+                sources=tuple(params.camera_sources),
+                period=params.camera_period,
+                min_depth=params.camera_min_depth,
+                max_depth=params.camera_max_depth,
+            ),
+        )
+        with self._lock:
+            self._camera_worker = worker
+        worker.start()
+
+    def _stop_camera_worker(self) -> None:
+        worker = self.camera_worker
+        if worker is None:
+            return
+        worker.stop()
+        worker.join(timeout=5.0)
+        if worker.is_alive():
+            LOGGER.warning("Wątek mapowania kamer nie zakończył się w 5 s.")
 
     def is_terminal(self) -> bool:
         return self.status in (STATUS_FINISHED, STATUS_STOPPED, STATUS_ERROR)
@@ -341,6 +397,8 @@ class ExplorationEngine:
                             float(origin_xy[1] - params.half_extent),
                             float(origin_xy[1] + params.half_extent),
                         ]
+                        if params.camera_mapping:
+                            self._start_camera_worker(robot, robot_state_client, origin_xy)
 
                     trajectory.append(body_xy.copy())
 
@@ -558,6 +616,7 @@ class ExplorationEngine:
                     if self.status == STATUS_RUNNING:
                         self._set_status(STATUS_FINISHED)
         finally:
+            self._stop_camera_worker()
             try:
                 estop_keep_alive.shutdown()
             except Exception:  # noqa: BLE001
@@ -612,4 +671,5 @@ class ExplorationEngine:
             path_inflation_cells=int(path_inflation_cells),
             grid=encode_grid(cell_map),
             message=message,
+            cells=cell_map.copy(),
         )
