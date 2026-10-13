@@ -1,5 +1,4 @@
 version: '3.8'
-
 services:
   backend:
     build:
@@ -18,7 +17,7 @@ services:
     ports:
       - "8081:8081"
     environment:
-      # TUTAJ PODAJESZ ADRES HOTSPOTU LAPTOPA
+      # TUTAJ PODAC TRZEBA ADRES HOTSPOTU LAPTOPA
       - REACT_NATIVE_PACKAGER_HOSTNAME=192.168.137.1
       - EXPO_OFFLINE=1
       - EXPO_ROUTER_DISABLE_RN_NAVIGATION_CHECK=1
