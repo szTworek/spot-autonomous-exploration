@@ -15,6 +15,7 @@ from .engine import (
     STATUS_RUNNING,
     ExplorationEngine,
 )
+from services.camera_mapping.preview import CameraPreview
 from services.camera_mapping.worker import CameraMappingWorker
 
 from .params import ExplorationParams
@@ -116,6 +117,12 @@ class ExplorationManager:
         if engine is None:
             return None
         return engine.get_latest_snapshot()
+
+    def get_camera_preview(self) -> Optional[CameraPreview]:
+        """Podgląd kamer na żywo bieżącej sesji (None, gdy wyłączony lub brak sesji)."""
+        with self._lock:
+            engine = self._engine
+        return engine.camera_preview if engine is not None else None
 
     def get_camera_worker(self) -> Optional[CameraMappingWorker]:
         """Wątek kamer bieżącej (lub ostatniej) sesji — po zakończeniu zostają jego ostatnie dane."""

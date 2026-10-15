@@ -52,6 +52,13 @@ def to_png(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
+def to_jpeg(image: Image.Image, quality: int = 85) -> bytes:
+    """Nakładki na zdjęcia: JPEG koduje się kilka razy szybciej niż PNG i jest ~6x mniejszy."""
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=quality)
+    return buffer.getvalue()
+
+
 def view_jpeg(view: CameraView) -> bytes:
     if view.jpeg:
         return view.jpeg

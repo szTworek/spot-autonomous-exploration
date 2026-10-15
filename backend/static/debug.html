@@ -83,6 +83,11 @@
     <div class="row" style="margin-top:6px">
       <label><input type="checkbox" id="camera-mapping" checked> camera mapping</label>
       <label><input type="checkbox" id="object-probability" checked> P(object)</label>
+      <label>live view <select id="preview-hz">
+        <option value="5">5 fps</option>
+        <option value="10">10 fps (~10 Mbit/s)</option>
+        <option value="0">off</option>
+      </select></label>
     </div>
     <div class="warn" id="move-warning" style="display:none; margin-top:6px">
       Dry run is off: the robot will power on, stand up and explore on its own.</div>
@@ -119,10 +124,10 @@
       "Save as reference" stores the current frame as a reference photo below</small></h2>
     <div class="row">
       <select id="mode">
+        <option value="live">live (~5 fps, no overlay)</option>
         <option value="occupancy">occupancy: green FREE, red OCCUPIED, blue UNKNOWN</option>
         <option value="grid">grid: map cells + 1 m lines drawn into the image</option>
         <option value="probability">P(object) heatmap</option>
-        <option value="raw">raw image</option>
       </select>
     </div>
     <pre id="click-result">click result</pre>
@@ -172,6 +177,7 @@ const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);  // np. ?layer=probability&mode=probability
 for (const id of ['layer', 'mode']) { if (query.get(id)) $(id).value = query.get(id); }
 let mark = null, clicked = {}, lastLogId = 0, session = {};
+let lastMapKey = '', lastOverlayKey = '', wasRunning = false;  // obrazy przeładowujemy tylko, gdy są nowe dane
 
 async function getJSON(path) {
   const r = await fetch(path);
@@ -193,7 +199,8 @@ $('dry-run').onchange = () => { $('move-warning').style.display = $('dry-run').c
 $('start').onclick = async () => {
   const dry = $('dry-run').checked;
   if (!dry && !confirm('Dry run is OFF. The robot will power on, stand up and walk autonomously. Area clear?')) return;
-  const body = { dry_run: dry, camera_mapping: $('camera-mapping').checked, object_probability: $('object-probability').checked };
+  const body = { dry_run: dry, camera_mapping: $('camera-mapping').checked, object_probability: $('object-probability').checked,
+    camera_preview_hz: Number($('preview-hz').value) };
   const r = await fetch('/exploration/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) alert('Start failed: ' + ((await r.json()).detail || r.status));
   mark = null; clicked = {};
@@ -225,21 +232,29 @@ async function refresh() {
       errors_total: cam.errors_total, last_error: cam.last_error,
       max_probability: Object.fromEntries(Object.entries(cam.cameras || {}).map(([k, v]) => [k, v.max_probability])),
     }, null, 1) : 'not running';
-    refreshCameras(cam);
-  }
-  const t = Date.now();
-  const m = mark ? `&mark_row=${mark.row}&mark_col=${mark.col}` : '';
-  if (session.iteration) {
-    refreshImage($('map-occupancy'), `/exploration/map.png?layer=occupancy&t=${t}${m}`);
-    refreshImage($('map-overlay'), `/exploration/map.png?layer=${$('layer').value}&t=${t}${m}`);
+    const restarted = session.running && !wasRunning;
+    wasRunning = session.running;
+    refreshCameras(cam, restarted);
+    const m = mark ? `&mark_row=${mark.row}&mark_col=${mark.col}` : '';
+    const mapKey = [session.iteration, cam ? cam.cycle : 0, $('layer').value, m].join('|');
+    if (session.iteration && mapKey !== lastMapKey) {
+      lastMapKey = mapKey;
+      const t = Date.now();
+      refreshImage($('map-occupancy'), `/exploration/map.png?layer=occupancy&t=${t}${m}`);
+      refreshImage($('map-overlay'), `/exploration/map.png?layer=${$('layer').value}&t=${t}${m}`);
+    }
   }
 }
 
 // ---------------------------------------------------------------- cameras
-function refreshCameras(cam) {
+function refreshCameras(cam, restarted) {
   const names = cam && cam.last_cycle ? cam.last_cycle.cameras_ok : [];
   const mode = $('mode').value, t = Date.now();
   const m = mark ? `&mark_row=${mark.row}&mark_col=${mark.col}` : '';
+  // Nakładki zmieniają się tylko z nowym cyklem mapowania (albo innym trybem / kliknięciem).
+  const overlayKey = [cam ? cam.cycle : 0, mode, m, JSON.stringify(clicked)].join('|');
+  const newOverlay = overlayKey !== lastOverlayKey;
+  lastOverlayKey = overlayKey;
   for (const name of names) {
     let img = $('cam-' + name);
     if (!img) {
@@ -254,10 +269,18 @@ function refreshCameras(cam) {
       box.appendChild(img);
       $('cams').appendChild(box);
     }
+    if (mode === 'live') {
+      // Strumień MJPEG: przeglądarka sama wyświetla kolejne klatki — bez odpytywania.
+      if (!img.dataset.stream || restarted) {
+        img.dataset.stream = '1';
+        img.src = `/exploration/camera/${name}/live.mjpg?t=${t}`;
+      }
+      continue;
+    }
+    if (img.dataset.stream) { delete img.dataset.stream; img.removeAttribute('src'); }
+    if (!newOverlay && img.getAttribute('src')) continue;
     const p = clicked[name] ? `&u=${clicked[name][0]}&v=${clicked[name][1]}` : '';
-    const src = mode === 'raw' ? `/exploration/camera/${name}/image.jpg?t=${t}`
-      : `/exploration/camera/${name}/overlay.png?mode=${mode}&t=${t}${m}${p}`;
-    refreshImage(img, src);
+    refreshImage(img, `/exploration/camera/${name}/overlay.png?mode=${mode}&t=${t}${m}${p}`);
   }
 }
 
@@ -304,8 +327,8 @@ function showLayerCaption() {
 }
 $('layer').onchange = () => { showLayerCaption(); refresh(); };
 showLayerCaption();
-$('mode').onchange = refresh;
-setInterval(refresh, 1500);
+$('mode').onchange = () => { lastOverlayKey = ''; refresh(); };
+setInterval(refresh, 700);
 setInterval(refreshLogs, 2000);
 refresh();
 refreshLogs();

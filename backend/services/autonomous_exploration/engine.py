@@ -34,6 +34,7 @@ from bosdyn.client.ray_cast import RayCastClient
 from bosdyn.client.robot_command import RobotCommandClient
 from bosdyn.client.robot_state import RobotStateClient
 
+from services.camera_mapping.preview import CameraPreview
 from services.camera_mapping.projection import GridSpec
 from services.camera_mapping.worker import CameraMappingConfig, CameraMappingWorker
 
@@ -224,6 +225,7 @@ class ExplorationEngine:
         self._error: Optional[str] = None
         self._latest: Optional[MapSnapshot] = None
         self._camera_worker: Optional[CameraMappingWorker] = None
+        self._camera_preview: Optional[CameraPreview] = None
 
     # --- API stanu (thread-safe) ---
 
@@ -253,6 +255,11 @@ class ExplorationEngine:
     def camera_worker(self) -> Optional[CameraMappingWorker]:
         with self._lock:
             return self._camera_worker
+
+    @property
+    def camera_preview(self) -> Optional[CameraPreview]:
+        with self._lock:
+            return self._camera_preview
 
     def _latest_cells(self) -> Optional[np.ndarray]:
         snapshot = self.get_latest_snapshot()
@@ -293,18 +300,24 @@ class ExplorationEngine:
                 object_model_path=str(object_model_path) if object_model_path else None,
             ),
         )
+        preview = None
+        if params.camera_preview_hz > 0:
+            preview = CameraPreview(image_client, tuple(params.camera_sources), rate_hz=params.camera_preview_hz)
         with self._lock:
             self._camera_worker = worker
+            self._camera_preview = preview
         worker.start()
+        if preview is not None:
+            preview.start()
 
     def _stop_camera_worker(self) -> None:
-        worker = self.camera_worker
-        if worker is None:
-            return
-        worker.stop()
-        worker.join(timeout=5.0)
-        if worker.is_alive():
-            LOGGER.warning("Wątek mapowania kamer nie zakończył się w 5 s.")
+        for thread in (self.camera_preview, self.camera_worker):
+            if thread is None:
+                continue
+            thread.stop()
+            thread.join(timeout=5.0)
+            if thread.is_alive():
+                LOGGER.warning("Wątek %s nie zakończył się w 5 s.", thread.name)
 
     def is_terminal(self) -> bool:
         return self.status in (STATUS_FINISHED, STATUS_STOPPED, STATUS_ERROR)

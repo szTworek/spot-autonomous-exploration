@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import io
 import logging
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 from PIL import Image
@@ -50,9 +50,30 @@ def _first_line(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {lines[0] if lines else ''}"[:200]
 
 
-def capture_responses(image_client: Any, cameras: list[str], timeout: float) -> tuple[list[Any], list[str]]:
-    """Jedno żądanie na wszystkie kamery; gdy się nie uda — po kamerze, żeby wskazać winną."""
+def start_capture(image_client: Any, cameras: list[str], timeout: float) -> Optional[Any]:
+    """Zaczyna pobieranie w tle (get_image_async) — wynik odbiera capture_responses(pending=...).
+
+    Dzięki temu pobieranie kolejnej paczki (~0.35 s przez hotspot) nakłada się z przetwarzaniem
+    bieżącej. None, gdy klient nie ma wersji asynchronicznej (np. atrapy w testach).
+    """
+    get_image_async = getattr(image_client, "get_image_async", None)
+    if get_image_async is None:
+        return None
     try:
+        return get_image_async(build_requests(cameras), timeout=timeout)
+    except Exception:  # noqa: BLE001 - wtedy cykl pobierze obrazy synchronicznie
+        LOGGER.debug("get_image_async nie wystartowało.", exc_info=True)
+        return None
+
+
+def capture_responses(
+    image_client: Any, cameras: list[str], timeout: float, pending: Optional[Any] = None
+) -> tuple[list[Any], list[str]]:
+    """Jedno żądanie na wszystkie kamery (albo wynik wcześniej rozpoczętego `pending`);
+    gdy się nie uda — po kamerze, żeby wskazać winną."""
+    try:
+        if pending is not None:
+            return list(pending.result(timeout=timeout)), []
         return list(image_client.get_image(build_requests(cameras), timeout=timeout)), []
     except Exception as exc:  # noqa: BLE001 - SDK rzuca na pierwszym złym obrazie w paczce
         LOGGER.warning("Zbiorcze pobranie obrazów nie powiodło się (%s) — próbuję po kamerze.", _first_line(exc))
