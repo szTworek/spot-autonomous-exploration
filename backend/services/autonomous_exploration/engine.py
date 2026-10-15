@@ -36,10 +36,12 @@ from bosdyn.client.robot_state import RobotStateClient
 
 from services.camera_mapping.preview import CameraPreview
 from services.camera_mapping.projection import GridSpec
+from services.camera_mapping.search_belief import DetectorModel
 from services.camera_mapping.worker import CameraMappingConfig, CameraMappingWorker
 
 from .cell_constants import (
     FREE,
+    OCCUPIED,
     ij_in_bounds,
     ij_to_world_xy_center,
     make_empty_map,
@@ -49,6 +51,8 @@ from .frontiers import frontier_goal_candidates_explore
 from .grid_update import update_map_from_observation
 from .odm_loader import load_obstacle_distance_map
 from .params import ExplorationParams
+from .search_goals import GoalChoice, GoalSearchConfig, choose_goal, path_costs
+from .search_mode import FOUND, VERIFY, ModeUpdate, SearchModeMachine
 from .planner import (
     astar,
     inflate_obstacles,
@@ -72,6 +76,9 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 # Dry-run: po nieudanym planowaniu kolejna próba dopiero po tym czasie [s] — robot stoi, więc
 # planowanie co iterację tylko zalewa log ostrzeżeniami i zabiera CPU wątkowi kamer.
 DRY_RUN_REPLAN_INTERVAL_S = 3.0
+
+# Weryfikacja podejrzanego obiektu: przednie kamery muszą patrzeć na cel z tą dokładnością.
+LOOK_YAW_TOLERANCE_RAD = math.radians(10.0)
 
 # Statusy sesji.
 STATUS_IDLE = "idle"
@@ -226,6 +233,7 @@ class ExplorationEngine:
         self._latest: Optional[MapSnapshot] = None
         self._camera_worker: Optional[CameraMappingWorker] = None
         self._camera_preview: Optional[CameraPreview] = None
+        self._search_info: Optional[dict] = None  # tryb przeszukiwania do snapshotu (goal_strategy="belief")
 
     # --- API stanu (thread-safe) ---
 
@@ -298,6 +306,7 @@ class ExplorationEngine:
                 min_depth=params.camera_min_depth,
                 max_depth=params.camera_max_depth,
                 object_model_path=str(object_model_path) if object_model_path else None,
+                detector_model=self._detector_model(),
             ),
         )
         preview = None
@@ -318,6 +327,95 @@ class ExplorationEngine:
             thread.join(timeout=5.0)
             if thread.is_alive():
                 LOGGER.warning("Wątek %s nie zakończył się w 5 s.", thread.name)
+
+    def _detector_model(self) -> DetectorModel:
+        params = self.params
+        return DetectorModel(
+            p_d_max=params.detector_p_d_max,
+            r_good=params.detector_r_good,
+            r_max=params.detector_r_max,
+            p_fa=params.detector_p_fa,
+            p0=params.belief_p0,
+        )
+
+    def _goal_config(self) -> GoalSearchConfig:
+        params = self.params
+        return GoalSearchConfig(
+            beta=params.search_beta,
+            v_max=params.v_max,
+            t_look=params.search_t_look,
+            p_d_max=params.detector_p_d_max,
+            r_good=params.detector_r_good,
+            r_max=params.detector_r_max,
+            hysteresis=params.search_hysteresis,
+        )
+
+    def _search_weights(self, cell_map: np.ndarray) -> Optional[np.ndarray]:
+        """w(c) = prior(c) exp(L(c)) z mapy przeszukania wątku kamer; None, dopóki jej nie ma."""
+        worker = self.camera_worker
+        state = worker.get_state() if worker is not None else None
+        if state is None or state.search_log_odds is None:
+            return None
+        prior = np.where(cell_map == OCCUPIED, self._detector_model().occupied_prior, 1.0)
+        return prior * np.exp(state.search_log_odds.astype(np.float64))
+
+    def _choose_belief_goal(
+        self,
+        cell_map: np.ndarray,
+        start_ij: tuple[int, int],
+        radius_cells: int,
+        current_goal: Optional[tuple[int, int]],
+    ) -> tuple[GoalChoice, int, np.ndarray, np.ndarray]:
+        """Punkt widokowy (search_goals.choose_goal) z tą samą sekwencją zmniejszania inflacji co A*."""
+        weights = self._search_weights(cell_map)
+        config = self._goal_config()
+        choice = None
+        for r_try in _inflation_fallback_sequence(radius_cells):
+            inflated = inflate_obstacles(occupied_bool(cell_map), r_try)
+            walkable = walkable_for_planning(cell_map, inflated)
+            choice = choose_goal(
+                cell_map, weights, walkable, start_ij, self.params.resolution, config, current_goal=current_goal
+            )
+            if choice.goal is not None:
+                return choice, r_try, walkable, inflated
+        return choice, radius_cells, walkable, inflated
+
+    def _target_xy(self, target_ij: tuple[float, float], origin_xy: np.ndarray) -> tuple[float, float]:
+        """Ułamkowy (wiersz, kolumna) środka klastra -> punkt w odom."""
+        min_xy = origin_xy - self.params.half_extent
+        res = self.params.resolution
+        return float(min_xy[0] + target_ij[1] * res), float(min_xy[1] + target_ij[0] * res)
+
+    def _update_search_mode(self, machine: SearchModeMachine, origin_xy: np.ndarray) -> Optional[ModeUpdate]:
+        """Krok trybów EXPLORE/VERIFY/FOUND na najnowszej mapie przeszukania wątku kamer."""
+        worker = self.camera_worker
+        state = worker.get_state() if worker is not None else None
+        if state is None or state.search_log_odds is None:
+            return None
+        p0 = self.params.belief_p0
+        cell_probability = 1.0 / (1.0 + np.exp(-(math.log(p0 / (1.0 - p0)) + state.search_log_odds)))
+        update = machine.update(time.monotonic(), cell_probability, state.search_hits)
+        target = self._target_xy(update.target_ij, origin_xy) if update.target_ij is not None else None
+        self._search_info = {
+            "mode": update.mode,
+            "target": [round(target[0], 3), round(target[1], 3)] if target is not None else None,
+            "probability": round(update.probability, 3),
+        }
+        return update
+
+    def _plan_verify(
+        self, machine: SearchModeMachine, cell_map: np.ndarray, start_ij: tuple[int, int], radius_cells: int
+    ) -> Optional[tuple[list[tuple[int, int]], tuple[int, int], int, np.ndarray, np.ndarray]]:
+        """Ścieżka do punktu widokowego weryfikacji (ta sama sekwencja zmniejszania inflacji co A*)."""
+        for r_try in _inflation_fallback_sequence(radius_cells):
+            inflated = inflate_obstacles(occupied_bool(cell_map), r_try)
+            walkable = walkable_for_planning(cell_map, inflated)
+            walkable[start_ij] = True
+            costs = path_costs(walkable, start_ij)
+            goal = machine.verify_viewpoint(cell_map, costs)
+            if goal is not None:
+                return costs.path_to(goal), goal, r_try, walkable, inflated
+        return None
 
     def is_terminal(self) -> bool:
         return self.status in (STATUS_FINISHED, STATUS_STOPPED, STATUS_ERROR)
@@ -374,6 +472,11 @@ class ExplorationEngine:
         path_goal_ij: Optional[tuple[int, int]] = None
         recent_goal_deque: deque = deque(maxlen=max(1, int(params.recent_goals_max)))
         dry_run_replan_at = 0.0  # time.monotonic(), przed którym dry-run nie planuje ponownie
+        belief_mode = params.goal_strategy == "belief"
+        last_plan_at = 0.0  # time.monotonic() ostatniego planu (okresowy replan w trybie belief)
+        search_mode = SearchModeMachine(cell_map.shape, params.resolution) if belief_mode else None
+        look_until: Optional[float] = None  # koniec postoju w punkcie widokowym weryfikacji
+        self._search_info = None
 
         iteration = 0
         map_extent: Optional[list[float]] = None
@@ -505,7 +608,24 @@ class ExplorationEngine:
                     inflated = inflate_obstacles(occupied_bool(cell_map), path_inflation_cells)
                     walkable = walkable_for_planning(cell_map, inflated)
 
+                    mode_update = self._update_search_mode(search_mode, origin_xy) if belief_mode else None
+                    if mode_update is not None and mode_update.mode == FOUND:
+                        tx, ty = self._search_info["target"]
+                        message = f"Obiekt znaleziony: x={tx:.2f} y={ty:.2f} (P={mode_update.probability:.2f})."
+                        LOGGER.info(message)
+                        if not params.dry_run:
+                            stop_robot(command_client)
+                        self._publish(
+                            self._build_snapshot(
+                                iteration, STATUS_FINISHED, cell_map, origin_xy, map_extent, body_xy, yaw,
+                                trajectory, None, None, path_inflation_cells, message=message,
+                            )
+                        )
+                        self._set_status(STATUS_FINISHED)
+                        break
+
                     need_replan = current_path is None or path_goal_ij is None
+                    arrived = False
 
                     if current_path and path_goal_ij is not None:
                         gx, gy = ij_to_world_xy_center(
@@ -518,7 +638,9 @@ class ExplorationEngine:
                         dist_goal = math.hypot(gx - body_xy[0], gy - body_xy[1])
                         if dist_goal < params.arrival_threshold:
                             need_replan = True
-                            LOGGER.info("Osiągnięto cel frontier (odległość %.2f m).", dist_goal)
+                            arrived = True
+                            if look_until is None:
+                                LOGGER.info("Osiągnięto cel (odległość %.2f m).", dist_goal)
 
                         k0 = _closest_path_index(current_path, ri, rj)
                         walkable_check = walkable.copy()
@@ -527,6 +649,43 @@ class ExplorationEngine:
                             need_replan = True
                             LOGGER.info("Ścieżka zablokowana — replan.")
 
+                    periodic_replan = (
+                        belief_mode
+                        and search_mode.mode != VERIFY
+                        and not need_replan
+                        and time.monotonic() - last_plan_at >= params.search_replan_period
+                    )
+                    need_replan = need_replan or periodic_replan
+
+                    if mode_update is not None and mode_update.changed:
+                        need_replan, periodic_replan, look_until = True, False, None
+                        LOGGER.info("Tryb przeszukiwania: %s (P=%.2f).", mode_update.mode, mode_update.probability)
+                    elif belief_mode and search_mode.mode == VERIFY and arrived and search_mode.target_ij is not None:
+                        # Punkt widokowy weryfikacji: przednie kamery na cel, potem postój dwell_s.
+                        tx, ty = self._target_xy(search_mode.target_ij, origin_xy)
+                        yaw_error = wrap_pi(math.atan2(ty - body_xy[1], tx - body_xy[0]) - yaw)
+                        now = time.monotonic()
+                        if abs(yaw_error) > LOOK_YAW_TOLERANCE_RAD and not params.dry_run:  # dry-run się nie obraca
+                            look_until = None
+                            v_rot = max(-params.v_rot_max, min(params.v_rot_max, params.k_rot * yaw_error))
+                            send_velocity_body(command_client, 0.0, 0.0, v_rot)
+                        elif look_until is None:
+                            look_until = now + search_mode.config.dwell_s
+                            if not params.dry_run:
+                                send_velocity_body(command_client, 0.0, 0.0, 0.0)
+                        if look_until is None or now < look_until:
+                            self._publish(
+                                self._build_snapshot(
+                                    iteration, STATUS_RUNNING, cell_map, origin_xy, map_extent, body_xy, yaw,
+                                    trajectory, current_path, path_goal_ij, path_inflation_cells,
+                                    message="Weryfikacja podejrzanego obiektu.",
+                                )
+                            )
+                            time.sleep(params.period)
+                            continue
+                        search_mode.viewpoint_done(start_ij, now)
+                        look_until = None
+
                     if need_replan and params.dry_run and time.monotonic() < dry_run_replan_at:
                         self._publish_mapping_only(
                             iteration, cell_map, origin_xy, map_extent, body_xy, yaw, trajectory, path_inflation_cells
@@ -534,7 +693,57 @@ class ExplorationEngine:
                         time.sleep(params.period)
                         continue
 
-                    if need_replan:
+                    if need_replan and belief_mode:
+                        keep_goal = path_goal_ij if periodic_replan else None
+                        current_path = None
+                        path_goal_ij = None
+                        last_plan_at = time.monotonic()
+                        choice = verify_plan = None
+                        if search_mode.mode == VERIFY:
+                            verify_plan = self._plan_verify(search_mode, cell_map, start_ij, radius_cells)
+                            if verify_plan is None:
+                                LOGGER.info("Brak punktu widokowego do weryfikacji — odkładam podejrzany obiekt.")
+                                search_mode.give_up(time.monotonic())
+                        if verify_plan is not None:
+                            current_path, path_goal_ij, path_inflation_cells, walkable, inflated = verify_plan
+                            LOGGER.info(
+                                "Weryfikacja: punkt widokowy %s (P=%.2f, %d. z kolei).",
+                                path_goal_ij,
+                                search_mode.probability,
+                                len(search_mode.visited) + 1,
+                            )
+                        else:
+                            choice, r_used, walkable_t, inflated_t = self._choose_belief_goal(
+                                cell_map, start_ij, radius_cells, keep_goal
+                            )
+                        if choice is not None and choice.goal is None:
+                            message = "Brak punktów widokowych z zyskiem — przeszukiwanie zakończone."
+                            LOGGER.info(message)
+                            if not params.dry_run:
+                                stop_robot(command_client)
+                            self._publish(
+                                self._build_snapshot(
+                                    iteration, STATUS_FINISHED, cell_map, origin_xy, map_extent, body_xy, yaw,
+                                    trajectory, None, None, path_inflation_cells, message=message,
+                                )
+                            )
+                            self._set_status(STATUS_FINISHED)
+                            break
+                        if choice is not None:
+                            current_path = choice.path
+                            path_goal_ij = choice.goal
+                            path_inflation_cells = r_used
+                            walkable = walkable_t
+                            inflated = inflated_t
+                        if choice is not None and not choice.kept_current:
+                            LOGGER.info(
+                                "Nowy punkt widokowy: %s → %s (%d kroków, %d kandydatów).",
+                                start_ij,
+                                choice.goal,
+                                len(choice.path),
+                                len(choice.candidates),
+                            )
+                    elif need_replan:
                         if path_goal_ij is not None:
                             recent_goal_deque.append(path_goal_ij)
                         current_path = None
@@ -743,5 +952,6 @@ class ExplorationEngine:
             path_inflation_cells=int(path_inflation_cells),
             grid=encode_grid(cell_map),
             message=message,
+            search=self._search_info,
             cells=cell_map.copy(),
         )

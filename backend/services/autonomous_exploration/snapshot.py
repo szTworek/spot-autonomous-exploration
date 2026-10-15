@@ -60,6 +60,8 @@ class MapSnapshot:
     path_inflation_cells: int = 0
     grid: Optional[dict] = None
     message: Optional[str] = None
+    # Tryb przeszukiwania (goal_strategy="belief"): {"mode", "target": [x, y] | None, "probability"}.
+    search: Optional[dict] = None
     # Surowa kopia siatki dla wątku kamer (nie jest wysyłana na WebSocket).
     cells: Optional[np.ndarray] = field(default=None, repr=False, compare=False)
 
@@ -79,4 +81,5 @@ class MapSnapshot:
             "path_inflation_cells": self.path_inflation_cells,
             "grid": self.grid,
             "message": self.message,
+            "search": self.search,
         }
