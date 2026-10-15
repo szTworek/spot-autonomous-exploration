@@ -83,6 +83,8 @@
     <div class="row" style="margin-top:6px">
       <label><input type="checkbox" id="camera-mapping" checked> camera mapping</label>
       <label><input type="checkbox" id="object-probability" checked> P(object)</label>
+      <label title="Goal = viewpoint with the best chance of detecting the object per second; VERIFY suspects, stop on FOUND (PROBABILITY_SEARCH_PLAN.md)">
+        <input type="checkbox" id="belief-search"> probability-driven search</label>
       <label>live view <select id="preview-hz">
         <option value="5">5 fps</option>
         <option value="10">10 fps (~10 Mbit/s)</option>
@@ -107,6 +109,7 @@
     <div class="row">
       <label>Right map <select id="layer">
         <option value="probability">P(object): blue 0 &rarr; red 1</option>
+        <option value="belief">search map L(c): blue searched, red evidence</option>
         <option value="colour">camera colours</option>
       </select></label>
       <span class="muted">cyan = trajectory, red = planned path, yellow = frontier goal, magenta = robot</span>
@@ -200,7 +203,8 @@ $('start').onclick = async () => {
   const dry = $('dry-run').checked;
   if (!dry && !confirm('Dry run is OFF. The robot will power on, stand up and walk autonomously. Area clear?')) return;
   const body = { dry_run: dry, camera_mapping: $('camera-mapping').checked, object_probability: $('object-probability').checked,
-    camera_preview_hz: Number($('preview-hz').value) };
+    camera_preview_hz: Number($('preview-hz').value),
+    goal_strategy: $('belief-search').checked ? 'belief' : 'frontier' };
   const r = await fetch('/exploration/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) alert('Start failed: ' + ((await r.json()).detail || r.status));
   mark = null; clicked = {};
@@ -218,7 +222,12 @@ async function refresh() {
     session = info.session;
     $('status-pill').textContent = session.status;
     $('status-pill').className = 'pill ' + session.status;
-    $('status-text').textContent = `iteration ${session.iteration}` + (session.error ? ` - ${session.error}` : '');
+    const search = session.search;
+    $('status-text').textContent = `iteration ${session.iteration}`
+      + (session.goal_strategy ? ` | ${session.goal_strategy}` : '')
+      + (search ? ` | ${search.mode}` + (search.target ? ` at (${search.target[0]}, ${search.target[1]}) P=${search.probability}` : '') : '')
+      + (session.message ? ` | ${session.message}` : '')
+      + (session.error ? ` - ${session.error}` : '');
     $('start').disabled = session.running;
     $('stop').disabled = !session.running;
     $('info').textContent = JSON.stringify({
@@ -231,6 +240,7 @@ async function refresh() {
       object_probability: cam.object_probability, match_running: cam.match_running,
       errors_total: cam.errors_total, last_error: cam.last_error,
       max_probability: Object.fromEntries(Object.entries(cam.cameras || {}).map(([k, v]) => [k, v.max_probability])),
+      search_map: cam.search,
     }, null, 1) : 'not running';
     const restarted = session.running && !wasRunning;
     wasRunning = session.running;

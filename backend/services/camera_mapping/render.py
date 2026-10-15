@@ -92,6 +92,15 @@ def probability_layer_overlay(
     return heat_colours(probability), observed * weight
 
 
+def belief_layer_overlay(
+    log_odds: np.ndarray, l_min: float = -4.0, l_max: float = 8.0, weight: float = 0.8
+) -> tuple[np.ndarray, np.ndarray]:
+    """(kolory, waga) mapy przeszukania L(c): niebieski = przeszukane (powtarzane braki wykrycia),
+    turkus = bez dowodów, żółty -> czerwony = dowody za obiektem. Komórki z L = 0 bez nakładki."""
+    scaled = (np.clip(log_odds, l_min, l_max) - l_min) / (l_max - l_min)
+    return heat_colours(scaled), (log_odds != 0) * weight
+
+
 def occupancy_rgb(cell_map: Optional[np.ndarray], size: int) -> np.ndarray:
     if cell_map is None:
         return np.full((size, size, 3), PALETTE[UNKNOWN], dtype=np.uint8)

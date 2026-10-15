@@ -23,6 +23,7 @@ from services.autonomous_exploration.cell_constants import FREE, OCCUPIED, UNKNO
 
 from .layers import OBSTACLE_MAX_HEIGHT_M, ColourLayer, MatchStats, ProbabilityLayer, match_metric
 from .projection import GridSpec, ViewProjection, pixel_ray_odom, project_pixel, project_view
+from .search_belief import DetectorModel, SearchBelief, pixel_angle_ratio
 from .spot_capture import capture_responses, responses_to_views, start_capture
 
 LOGGER = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ class CameraMappingConfig:
     max_depth: float = 3.5
     timeout: float = 10.0
     object_model_path: Optional[str] = None  # object_model.pkl z prob_map_poc; None = bez P(obiekt)
+    detector_model: DetectorModel = DetectorModel()  # model czujnika dla mapy przeszukania (SearchBelief)
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,8 @@ class CameraMappingState:
     probabilities: dict[str, np.ndarray] = field(default_factory=dict)  # kamera -> (H, W) P(obiekt)
     probability: Optional[np.ndarray] = None  # (size, size) P(obiekt) komórek
     probability_observed: Optional[np.ndarray] = None
+    search_log_odds: Optional[np.ndarray] = None  # (size, size) L(c) mapy przeszukania (search_belief.py)
+    search_hits: dict[int, set[tuple[int, int]]] = field(default_factory=dict)  # komórka -> pozycje trafień
 
 
 class CameraMappingWorker(threading.Thread):
@@ -94,6 +98,7 @@ class CameraMappingWorker(threading.Thread):
         self._colour = ColourLayer(grid.size)
         self._probability_model = probability_model
         self._probability = ProbabilityLayer(grid.size)
+        self._belief = SearchBelief(grid.size, config.detector_model)
         self._probability_status: dict[str, Any] = {
             "enabled": probability_model is not None,
             "model": config.object_model_path,
@@ -178,6 +183,7 @@ class CameraMappingWorker(threading.Thread):
                 self._reload_requested.clear()
                 self._load_probability_model()
                 self._probability = ProbabilityLayer(self.grid.size)
+                self._belief = SearchBelief(self.grid.size, self.config.detector_model)
             started = time.perf_counter()
             try:
                 pending = self._run_cycle(started, pending)
@@ -206,6 +212,7 @@ class CameraMappingWorker(threading.Thread):
         probabilities: dict[str, np.ndarray] = {}
         per_camera: dict[str, dict] = {}
         rows_parts, cols_parts, z_parts, rgb_parts, p_parts = [], [], [], [], []
+        depth_parts, angle_parts = [], []  # jakość widoku pikseli dla modelu czujnika mapy przeszukania
         inference_s = 0.0
         for view in views:
             projection = project_view(view, self.grid, self.config.min_depth, self.config.max_depth)
@@ -228,6 +235,8 @@ class CameraMappingWorker(threading.Thread):
                 inference_s += time.perf_counter() - inference_started
                 probabilities[view.source] = pixel_probability
                 p_parts.append(pixel_probability[projection.v[keep], projection.u[keep]])
+                depth_parts.append(view.depth_m[projection.v[keep], projection.u[keep]])
+                angle_parts.append(pixel_angle_ratio(projection.u[keep], view.cx, view.fx, view.shape[1]))
                 per_camera[view.source]["max_probability"] = round(float(pixel_probability.max()), 3)
 
         rows = np.concatenate(rows_parts) if rows_parts else np.zeros(0, dtype=np.int64)
@@ -235,19 +244,31 @@ class CameraMappingWorker(threading.Thread):
         z = np.concatenate(z_parts) if z_parts else np.zeros(0)
         rgb = np.concatenate(rgb_parts) if rgb_parts else np.zeros((0, 3), dtype=np.uint8)
 
+        robot_xy = None
+        if views and views[0].odom_T_body is not None:
+            robot_xy = (float(views[0].odom_T_body[0, 3]), float(views[0].odom_T_body[1, 3]))
+
         updated_cells = self._colour.update(rows, cols, z, rgb, stamp=time.time())
-        probability = probability_observed = None
+        probability = probability_observed = search_log_odds = None
+        search_hits: dict[int, set[tuple[int, int]]] = {}
         if self._probability_model is not None:
-            self._probability.update(rows, cols, np.concatenate(p_parts) if p_parts else np.zeros(0))
+            p = np.concatenate(p_parts) if p_parts else np.zeros(0)
+            self._probability.update(rows, cols, p)
             probability, probability_observed = self._probability.image()
+            self._belief.update(
+                rows,
+                cols,
+                p,
+                np.concatenate(depth_parts) if depth_parts else np.zeros(0),
+                np.concatenate(angle_parts) if angle_parts else np.zeros(0),
+                robot_xy,
+            )
+            search_log_odds, search_hits = self._belief.copy_state()
         match = None
         if cell_map is not None and floor_z is not None and rows.size:
             match = match_metric(rows, cols, z - floor_z, cell_map)
         colour, observed = self._colour.image()
 
-        robot_xy = None
-        if views and views[0].odom_T_body is not None:
-            robot_xy = (float(views[0].odom_T_body[0, 3]), float(views[0].odom_T_body[1, 3]))
         cycle_s = time.perf_counter() - started
 
         with self._lock:
@@ -272,6 +293,8 @@ class CameraMappingWorker(threading.Thread):
                 probabilities=probabilities,
                 probability=probability,
                 probability_observed=probability_observed,
+                search_log_odds=search_log_odds,
+                search_hits=search_hits,
             )
             self._stats = {
                 "last_cycle": {
@@ -286,6 +309,7 @@ class CameraMappingWorker(threading.Thread):
                 },
                 "cameras": per_camera,
                 "observed_cells": int(observed.sum()),
+                "search": self._search_stats(search_log_odds),
                 "match_last": match.to_dict() if match is not None else None,
             }
         return next_capture
@@ -320,6 +344,16 @@ class CameraMappingWorker(threading.Thread):
                 loaded_at=time.strftime("%H:%M:%S"),
                 references=len(getattr(model, "references", [])),
             )
+
+    def _search_stats(self, log_odds: Optional[np.ndarray]) -> Optional[dict]:
+        if log_odds is None:
+            return None
+        cell_probability = self._belief.cell_probability()
+        return {
+            "max_cell_probability": round(float(cell_probability.max()), 3),
+            "suspect_cells": int((cell_probability >= 0.5).sum()),
+            "searched_cells": int(self._belief.searched_mask().sum()),
+        }
 
     def _set_probability_error(self, error: str) -> None:
         LOGGER.warning("P(obiekt) wyłączone: %s", error)

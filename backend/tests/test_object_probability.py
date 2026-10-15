@@ -95,6 +95,18 @@ class WorkerProbabilityTest(unittest.TestCase):
         self.assertGreaterEqual(float(probability[wall_cells].min()), 0.9 - 1e-6)
         self.assertLessEqual(float(probability[floor_cells].max()), 0.05 + 1e-6)
 
+    def test_search_belief_rises_on_object_cells_and_falls_on_floor(self):
+        log_odds, observed = self.state.search_log_odds, self.state.probability_observed
+        self.assertIsNotNone(log_odds)
+        min_x, _ = GRID.min_xy
+        col_x = min_x + (np.arange(GRID.size) + 0.5) * GRID.resolution
+        wall_cells = observed & (np.abs(col_x - 3.5) < 0.1)[None, :]
+        near_floor = observed & (col_x < 2.5)[None, :]  # bliżej niż r_good od kamery (x = 1.0)
+        self.assertGreater(float(log_odds[wall_cells].mean()), 0.0)
+        self.assertLess(float(log_odds[near_floor].max()), 0.0)
+        self.assertTrue(self.state.search_hits)  # trafienia (p = 0.9) zapisane z pozycją robota
+        self.assertIn("search", self.worker.get_status())
+
     def test_status_and_click_report_probability(self):
         status = self.worker.get_status()
         self.assertTrue(status["object_probability"]["enabled"])

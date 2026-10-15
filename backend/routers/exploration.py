@@ -19,6 +19,7 @@ from services.autonomous_exploration.cell_constants import UNKNOWN
 from services.autonomous_exploration.params import ExplorationParams
 from services.camera_mapping.projection import GridSpec
 from services.camera_mapping.render import (
+    belief_layer_overlay,
     colour_layer_overlay,
     probability_layer_overlay,
     to_png,
@@ -72,14 +73,14 @@ async def get_exploration_status() -> dict:
 
 @router.get("/map.png")
 async def exploration_map(
-    layer: str = Query("occupancy", pattern="^(occupancy|colour|probability)$"),
+    layer: str = Query("occupancy", pattern="^(occupancy|colour|probability|belief)$"),
     crop: bool = True,
     mark_row: Optional[int] = None,
     mark_col: Optional[int] = None,
 ) -> Response:
     """Mapa SLAM (siatka zajętości z Local Grid) z robotem, trajektorią, ścieżką A* i celem —
-    to samo co rysuje aplikacja, ale jako PNG do przeglądarki. layer=colour / probability dokłada
-    warstwę z wątku kamer (gdy ma dane). Paleta i orientacja (+y w górę) jak w aplikacji."""
+    to samo co rysuje aplikacja, ale jako PNG do przeglądarki. layer=colour / probability / belief
+    dokłada warstwę z wątku kamer (gdy ma dane; belief = mapa przeszukania L(c)). Paleta i orientacja (+y w górę) jak w aplikacji."""
     snapshot = manager.get_latest_snapshot()
     if snapshot is None or snapshot.cells is None or snapshot.origin_xy is None:
         raise HTTPException(
@@ -102,6 +103,8 @@ async def exploration_map(
             overlay, weight = colour_layer_overlay(camera_state.colour, camera_state.observed)
         elif layer == "probability" and camera_state.probability is not None:
             overlay, weight = probability_layer_overlay(camera_state.probability, camera_state.probability_observed)
+        elif layer == "belief" and camera_state.search_log_odds is not None:
+            overlay, weight = belief_layer_overlay(camera_state.search_log_odds)
 
     robot = snapshot.robot or {}
 

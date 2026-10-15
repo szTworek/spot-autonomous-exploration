@@ -104,11 +104,15 @@ class ExplorationManager:
             running = self._is_running_locked()
         if engine is None:
             return {"status": STATUS_IDLE, "running": False, "iteration": 0, "error": None}
+        snapshot = engine.get_latest_snapshot()
         return {
             "status": engine.status,
             "running": running,
             "iteration": engine.iteration,
             "error": engine.error,
+            "goal_strategy": engine.params.goal_strategy,
+            "search": snapshot.search if snapshot is not None else None,  # tryb EXPLORE/VERIFY/FOUND + cel
+            "message": snapshot.message if snapshot is not None else None,
         }
 
     def get_latest_snapshot(self) -> Optional[MapSnapshot]:

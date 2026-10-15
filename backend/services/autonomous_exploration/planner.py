@@ -38,25 +38,22 @@ def occupied_bool(cell_map: np.ndarray) -> np.ndarray:
 
 
 def inflate_obstacles(occ: np.ndarray, radius_cells: int) -> np.ndarray:
-    """occ: bool [H,W]. Zwraca bool zablokowanych komórek po dilacji (8-sąsiedztwo)."""
+    """occ: bool [H,W]. Zwraca bool zablokowanych komórek po dilacji (8-sąsiedztwo).
+
+    Wektorowo (przesunięcia tablicy) — pętla Pythona po 400x400 komórkach trwała setki ms na wywołanie.
+    """
     cur = occ.astype(bool)
-    if radius_cells <= 0:
-        return cur.copy()
-    h, w = cur.shape
-    for _ in range(int(radius_cells)):
-        nxt = cur.copy()
-        for i in range(h):
-            for j in range(w):
-                if not cur[i, j]:
-                    continue
-                for di in (-1, 0, 1):
-                    for dj in (-1, 0, 1):
-                        if di == 0 and dj == 0:
-                            continue
-                        ni, nj = i + di, j + dj
-                        if 0 <= ni < h and 0 <= nj < w:
-                            nxt[ni, nj] = True
-        cur = nxt
+    for _ in range(max(0, int(radius_cells))):
+        grown = cur.copy()
+        grown[1:, :] |= cur[:-1, :]
+        grown[:-1, :] |= cur[1:, :]
+        grown[:, 1:] |= cur[:, :-1]
+        grown[:, :-1] |= cur[:, 1:]
+        grown[1:, 1:] |= cur[:-1, :-1]
+        grown[1:, :-1] |= cur[:-1, 1:]
+        grown[:-1, 1:] |= cur[1:, :-1]
+        grown[:-1, :-1] |= cur[1:, 1:]
+        cur = grown
     return cur
 
 

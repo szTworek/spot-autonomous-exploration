@@ -194,7 +194,7 @@ class ApiTest(unittest.TestCase):
             goal=[0.8, 0.8], cells=cells,
         )
         with mock.patch.object(manager, "get_latest_snapshot", return_value=snapshot):
-            for layer in ("occupancy", "colour", "probability"):
+            for layer in ("occupancy", "colour", "probability", "belief"):
                 r = self.client.get(f"/exploration/map.png?layer={layer}&mark_row=50&mark_col=50")
                 self.assertEqual(r.status_code, 200, layer)
                 self.assertTrue(r.content.startswith(b"\x89PNG"))
@@ -223,7 +223,7 @@ class ApiTest(unittest.TestCase):
                 mock.patch.object(manager, "get_camera_worker", return_value=worker):
             sizes = {
                 layer: Image.open(io.BytesIO(self.client.get(f"/exploration/map.png?layer={layer}").content)).size
-                for layer in ("occupancy", "probability", "colour")
+                for layer in ("occupancy", "probability", "colour", "belief")
             }
         self.assertEqual(len(set(sizes.values())), 1, sizes)
 
