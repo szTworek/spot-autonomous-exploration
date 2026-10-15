@@ -68,6 +68,10 @@ LOGGER = logging.getLogger(__name__)
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
+# Dry-run: po nieudanym planowaniu kolejna próba dopiero po tym czasie [s] — robot stoi, więc
+# planowanie co iterację tylko zalewa log ostrzeżeniami i zabiera CPU wątkowi kamer.
+DRY_RUN_REPLAN_INTERVAL_S = 3.0
+
 # Statusy sesji.
 STATUS_IDLE = "idle"
 STATUS_CONNECTING = "connecting"
@@ -356,6 +360,7 @@ class ExplorationEngine:
         current_path: Optional[list[tuple[int, int]]] = None
         path_goal_ij: Optional[tuple[int, int]] = None
         recent_goal_deque: deque = deque(maxlen=max(1, int(params.recent_goals_max)))
+        dry_run_replan_at = 0.0  # time.monotonic(), przed którym dry-run nie planuje ponownie
 
         iteration = 0
         map_extent: Optional[list[float]] = None
@@ -509,6 +514,13 @@ class ExplorationEngine:
                             need_replan = True
                             LOGGER.info("Ścieżka zablokowana — replan.")
 
+                    if need_replan and params.dry_run and time.monotonic() < dry_run_replan_at:
+                        self._publish_mapping_only(
+                            iteration, cell_map, origin_xy, map_extent, body_xy, yaw, trajectory, path_inflation_cells
+                        )
+                        time.sleep(params.period)
+                        continue
+
                     if need_replan:
                         if path_goal_ij is not None:
                             recent_goal_deque.append(path_goal_ij)
@@ -580,22 +592,10 @@ class ExplorationEngine:
                             )
                             if params.dry_run:
                                 # Dry-run nie rusza robota, więc brak ścieżki nie kończy mapowania
-                                # (siatka i wątek kamer działają dalej); ponowna próba w kolejnej iteracji.
-                                self._publish(
-                                    self._build_snapshot(
-                                        iteration,
-                                        STATUS_RUNNING,
-                                        cell_map,
-                                        origin_xy,
-                                        map_extent,
-                                        body_xy,
-                                        yaw,
-                                        trajectory,
-                                        None,
-                                        None,
-                                        path_inflation_cells,
-                                        message="Dry-run: brak ścieżki do frontierów — mapowanie trwa.",
-                                    )
+                                # (siatka i wątek kamer działają dalej); ponowna próba za chwilę.
+                                dry_run_replan_at = time.monotonic() + DRY_RUN_REPLAN_INTERVAL_S
+                                self._publish_mapping_only(
+                                    iteration, cell_map, origin_xy, map_extent, body_xy, yaw, trajectory, path_inflation_cells
                                 )
                                 time.sleep(params.period)
                                 continue
@@ -653,6 +653,35 @@ class ExplorationEngine:
                 LOGGER.warning("Nie udało się czysto zamknąć E-Stop.", exc_info=True)
             if self.status == STATUS_RUNNING:
                 self._set_status(STATUS_STOPPED)
+
+    def _publish_mapping_only(
+        self,
+        iteration: int,
+        cell_map: np.ndarray,
+        origin_xy: np.ndarray,
+        map_extent: Optional[list[float]],
+        body_xy: np.ndarray,
+        yaw: float,
+        trajectory: list[np.ndarray],
+        path_inflation_cells: int,
+    ) -> None:
+        """Snapshot bez ścieżki — dry-run bez osiągalnego frontieru dalej mapuje."""
+        self._publish(
+            self._build_snapshot(
+                iteration,
+                STATUS_RUNNING,
+                cell_map,
+                origin_xy,
+                map_extent,
+                body_xy,
+                yaw,
+                trajectory,
+                None,
+                None,
+                path_inflation_cells,
+                message="Dry-run: brak ścieżki do frontierów — mapowanie trwa.",
+            )
+        )
 
     def _build_snapshot(
         self,

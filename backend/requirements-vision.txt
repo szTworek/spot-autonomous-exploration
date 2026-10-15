@@ -8,3 +8,6 @@
 transformers==4.49.0
 huggingface_hub==0.29.1
 safetensors==0.4.5
+# Warsztat modelu (/object-model): propozycje masek (SAM) i budowa modelu.
+opencv-python-headless==4.10.0.84
+scikit-learn==1.5.2

@@ -89,6 +89,7 @@ class CameraMappingWorker(threading.Thread):
         self._get_cell_map = get_cell_map
 
         self._stop_event = threading.Event()
+        self._reload_requested = threading.Event()
         self._lock = threading.Lock()
         self._colour = ColourLayer(grid.size)
         self._probability_model = probability_model
@@ -113,6 +114,11 @@ class CameraMappingWorker(threading.Thread):
 
     def stop(self) -> None:
         self._stop_event.set()
+
+    def reload_probability_model(self) -> None:
+        """Prośba o podmianę modelu P(obiekt) (np. po przebudowie) — wykona ją wątek przed kolejnym
+        cyklem; warstwa P siatki jest wtedy czyszczona, bo stare wartości pochodzą z innego modelu."""
+        self._reload_requested.set()
 
     def get_state(self) -> Optional[CameraMappingState]:
         with self._lock:
@@ -167,6 +173,10 @@ class CameraMappingWorker(threading.Thread):
         if self._probability_model is None and self.config.object_model_path:
             self._load_probability_model()
         while not self._stop_event.is_set():
+            if self._reload_requested.is_set():
+                self._reload_requested.clear()
+                self._load_probability_model()
+                self._probability = ProbabilityLayer(self.grid.size)
             started = time.perf_counter()
             try:
                 self._run_cycle(started)
@@ -287,8 +297,10 @@ class CameraMappingWorker(threading.Thread):
             self._set_probability_error(f"Brak zależności wizyjnych (requirements-vision.txt): {exc}")
             return
         started = time.perf_counter()
+        current = self._probability_model
         try:
-            model = ObjectProbabilityModel(path)
+            # Przy podmianie modelu DINOv2 zostaje ten sam — ładuje się tylko plik z prototypami.
+            model = ObjectProbabilityModel(path, extractor=getattr(current, "extractor", None))
         except Exception as exc:  # noqa: BLE001 - bez modelu działa reszta mapowania
             LOGGER.exception("Nie udało się załadować modelu P(obiekt).")
             self._set_probability_error(f"{type(exc).__name__}: {exc}")
@@ -296,7 +308,13 @@ class CameraMappingWorker(threading.Thread):
         LOGGER.info("Model P(obiekt) załadowany (%s, %.1f s).", model.device, time.perf_counter() - started)
         with self._lock:
             self._probability_model = model
-            self._probability_status.update(enabled=True, device=model.device, error=None)
+            self._probability_status.update(
+                enabled=True,
+                device=model.device,
+                error=None,
+                loaded_at=time.strftime("%H:%M:%S"),
+                references=len(getattr(model, "references", [])),
+            )
 
     def _set_probability_error(self, error: str) -> None:
         LOGGER.warning("P(obiekt) wyłączone: %s", error)

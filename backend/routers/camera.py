@@ -2,7 +2,7 @@
 
 Współrzędne pikseli (u, v) dotyczą oryginalnego, NIEOBRÓCONEGO obrazu z kamery (przednie kamery
 Spota są zamontowane bokiem, więc ich obraz jest obrócony o ~90°).
-Podgląd w przeglądarce: GET /exploration/camera/view
+Podgląd w przeglądarce: panel GET /debug
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -183,81 +183,7 @@ async def camera_cell(row: int, col: int) -> dict:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
 
-@router.get("/view", response_class=HTMLResponse)
-async def camera_view() -> str:
-    """Strona debugowa: widok z góry + nakładki wszystkich kamer, klik = rzutowanie piksela."""
-    return _VIEW_HTML
-
-
-_VIEW_HTML = """<!doctype html>
-<html><head><meta charset="utf-8"><title>Camera mapping</title>
-<style>
-body{font-family:system-ui,sans-serif;background:#18181b;color:#e4e4e7;margin:16px}
-img{border:1px solid #3f3f46;max-width:100%;display:block}
-.row{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
-.cam{flex:0 1 640px} .cam img{cursor:crosshair}
-pre{background:#27272a;padding:8px;white-space:pre-wrap;margin:0 0 8px}
-</style></head><body>
-<h2>Camera mapping (PoC)</h2>
-<p>Map layer <select id="layer">
-<option value="colour">camera colours</option>
-<option value="probability">P(object): blue 0 &rarr; red 1</option>
-</select> Camera mode <select id="mode">
-<option value="occupancy">occupancy: green FREE, red OCCUPIED, blue UNKNOWN</option>
-<option value="grid">grid: map cells + 1 m lines drawn into the image</option>
-<option value="probability">P(object) heatmap</option>
-</select> <label><input type="checkbox" id="auto" checked> auto refresh</label>
-&mdash; click a camera image to project that pixel onto the grid (magenta = that cell).</p>
-<div class="row"><img id="topdown" alt="no data yet">
-<div style="flex:1;min-width:320px"><pre id="status">loading...</pre><pre id="result">click result</pre></div></div>
-<div class="row" id="cams" style="margin-top:16px"></div>
-<script>
-const base = location.pathname.replace(/\\/view$/, '');
-const query = new URLSearchParams(location.search);  // np. ?layer=probability&mode=probability
-for (const id of ['layer', 'mode']) { if (query.get(id)) document.getElementById(id).value = query.get(id); }
-let mark = null, clicked = {};
-async function refresh() {
-  const t = Date.now();
-  const st = await fetch(base + '/status').then(r => r.ok ? r.json() : null).catch(() => null);
-  document.getElementById('status').textContent = st ? JSON.stringify({
-    cycle: st.cycle, rate_hz: st.rate_hz, last_cycle: st.last_cycle, observed_cells: st.observed_cells,
-    match_last: st.match_last, match_running: st.match_running, object_probability: st.object_probability,
-    errors_total: st.errors_total, last_error: st.last_error}, null, 1) : 'Camera mapping not running - start exploration.';
-  if (!st || !st.cycle) return;
-  const m = mark ? `&mark_row=${mark.row}&mark_col=${mark.col}` : '';
-  const layer = document.getElementById('layer').value;
-  document.getElementById('topdown').src = `${base}/topdown.png?layer=${layer}&t=${t}${m}`;
-  const mode = document.getElementById('mode').value;
-  for (const name of st.last_cycle.cameras_ok) {
-    let img = document.getElementById('cam-' + name);
-    if (!img) {
-      const div = document.createElement('div');
-      div.className = 'cam';
-      div.textContent = name;
-      img = document.createElement('img');
-      img.id = 'cam-' + name;
-      img.addEventListener('click', (e) => project(name, img, e));
-      div.appendChild(img);
-      document.getElementById('cams').appendChild(div);
-    }
-    const p = clicked[name] ? `&u=${clicked[name][0]}&v=${clicked[name][1]}` : '';
-    img.src = `${base}/${name}/overlay.png?mode=${mode}&t=${t}${m}${p}`;
-  }
-}
-async function project(name, img, e) {
-  const u = Math.round(e.offsetX * img.naturalWidth / img.clientWidth);
-  const v = Math.round(e.offsetY * img.naturalHeight / img.clientHeight);
-  const r = await fetch(`${base}/${name}/project`, {method: 'POST',
-    headers: {'Content-Type': 'application/json'}, body: JSON.stringify({u, v})});
-  const data = await r.json();
-  document.getElementById('result').textContent = JSON.stringify(data, null, 1);
-  clicked = {[name]: [u, v]};
-  mark = data.grid_cell || null;
-  refresh();
-}
-document.getElementById('mode').onchange = refresh;
-document.getElementById('layer').onchange = refresh;
-setInterval(() => { if (document.getElementById('auto').checked) refresh(); }, 2000);
-refresh();
-</script></body></html>
-"""
+@router.get("/view")
+async def camera_view() -> RedirectResponse:
+    """Dawna strona podglądu — teraz część panelu /debug."""
+    return RedirectResponse("/debug")
