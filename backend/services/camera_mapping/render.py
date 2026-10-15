@@ -7,7 +7,8 @@ Widok z góry ma tę samą orientację (+y w górę, wiersze odwrócone) i palet
 from __future__ import annotations
 
 import io
-from typing import Optional
+import math
+from typing import Optional, Sequence
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -36,6 +37,11 @@ CAMERA_COLOURS = {
     "back": (200, 60, 220),
 }
 MARK_COLOUR = (255, 0, 255)
+# Jak w mobile/components/exploration-map.tsx.
+TRAJECTORY_COLOUR = (6, 182, 212)
+PATH_COLOUR = (239, 68, 68)
+GOAL_COLOUR = (253, 224, 71)
+ROBOT_COLOUR = (217, 70, 239)
 
 _TARGET_SIZE_PX = 800
 
@@ -96,12 +102,20 @@ def topdown_image(
     mark: Optional[tuple[int, int]] = None,
     crop: bool = True,
     margin_m: float = 1.5,
+    robot_yaw: Optional[float] = None,
+    trajectory: Sequence[Sequence[float]] = (),
+    path: Sequence[Sequence[float]] = (),
+    goal: Optional[Sequence[float]] = None,
+    crop_to: Optional[np.ndarray] = None,
 ) -> Image.Image:
     """Siatka zajętości + warstwa z kamer (colour_layer_overlay / probability_layer_overlay)
-    + robot i osie kamer.
+    + robot, osie kamer i dane eksploracji (trajektoria, ścieżka A*, cel frontier).
 
     overlay: (size, size, 3) kolory warstwy; overlay_weight: (size, size) waga mieszania 0-1;
-    cameras: nazwa -> odom_T_cam (4x4); mark: (row, col) komórki do wyróżnienia.
+    cameras: nazwa -> odom_T_cam (4x4); mark: (row, col) komórki do wyróżnienia;
+    trajectory / path: punkty (x, y) w odom; kolory jak w aplikacji mobilnej;
+    crop_to: (size, size) bool — przycina do tych komórek zamiast do znanych w tym obrazie
+    (dwa obrazy z tym samym crop_to mają identyczny kadr i skalę, np. mapy obok siebie).
     """
     size = grid.size
     base = occupancy_rgb(cell_map, size).astype(np.float32)
@@ -112,11 +126,14 @@ def topdown_image(
 
     row0, row1, col0, col1 = 0, size, 0, size
     if crop:
-        known = np.zeros((size, size), dtype=bool)
-        if overlay_weight is not None:
-            known |= overlay_weight > 0
-        if cell_map is not None:
-            known |= cell_map != UNKNOWN
+        if crop_to is not None:
+            known = crop_to
+        else:
+            known = np.zeros((size, size), dtype=bool)
+            if overlay_weight is not None:
+                known |= overlay_weight > 0
+            if cell_map is not None:
+                known |= cell_map != UNKNOWN
         if known.any():
             rows, cols = np.nonzero(known)
             margin = int(round(margin_m / grid.resolution))
@@ -142,6 +159,13 @@ def topdown_image(
         x0, y1 = (mark_col - col0) * scale, (height - (mark_row - row0)) * scale
         draw.rectangle([x0 - 2, y1 - scale - 2, x0 + scale + 2, y1 + 2], outline=MARK_COLOUR, width=3)
 
+    for points, colour_line, width in ((trajectory, TRAJECTORY_COLOUR, 2), (path, PATH_COLOUR, 3)):
+        if len(points) >= 2:
+            draw.line([to_px(p[0], p[1]) for p in points], fill=colour_line, width=width)
+    if goal is not None:
+        gx, gy = to_px(goal[0], goal[1])
+        draw.ellipse([gx - 6, gy - 6, gx + 6, gy + 6], fill=GOAL_COLOUR, outline=(17, 24, 39), width=2)
+
     for name, odom_T_cam in cameras.items():
         colour_line = CAMERA_COLOURS.get(name, (255, 255, 255))
         start = to_px(odom_T_cam[0, 3], odom_T_cam[1, 3])
@@ -152,7 +176,10 @@ def topdown_image(
 
     if robot_xy is not None:
         rx, ry = to_px(*robot_xy)
-        draw.ellipse([rx - 6, ry - 6, rx + 6, ry + 6], outline=(255, 255, 255), width=2)
+        draw.ellipse([rx - 7, ry - 7, rx + 7, ry + 7], fill=ROBOT_COLOUR, outline=(255, 255, 255), width=2)
+        if robot_yaw is not None:
+            hx, hy = to_px(robot_xy[0] + 0.5 * math.cos(robot_yaw), robot_xy[1] + 0.5 * math.sin(robot_yaw))
+            draw.line([(rx, ry), (hx, hy)], fill=ROBOT_COLOUR, width=3)
 
     # Podziałka 1 m.
     bar = scale / grid.resolution

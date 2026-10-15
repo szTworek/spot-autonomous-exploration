@@ -37,6 +37,8 @@ def build_requests(cameras: list[str], jpeg_quality: int = 75) -> list[Any]:
                 quality_percent=jpeg_quality,
                 image_format=image_pb2.Image.FORMAT_JPEG,
                 pixel_format=image_pb2.Image.PIXEL_FORMAT_RGB_U8,
+                # Kamera potrafi chwilowo odmówić koloru — wtedy lepszy obraz w skali szarości niż żaden.
+                fallback_formats=[image_pb2.Image.PIXEL_FORMAT_GREYSCALE_U8],
             )
         )
         requests.append(build_image_request(camera + DEPTH_SUFFIX))

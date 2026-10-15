@@ -6,7 +6,7 @@ import asyncio
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, HTTPException, Query, Response, WebSocket, WebSocketDisconnect, status
 from starlette.concurrency import run_in_threadpool
 
 from config import get_settings
@@ -15,7 +15,15 @@ from services.autonomous_exploration.manager import (
     ExplorationConfigError,
     manager,
 )
+from services.autonomous_exploration.cell_constants import UNKNOWN
 from services.autonomous_exploration.params import ExplorationParams
+from services.camera_mapping.projection import GridSpec
+from services.camera_mapping.render import (
+    colour_layer_overlay,
+    probability_layer_overlay,
+    to_png,
+    topdown_image,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -60,6 +68,62 @@ async def stop_exploration() -> dict:
 @router.get("/status")
 async def get_exploration_status() -> dict:
     return manager.get_status()
+
+
+@router.get("/map.png")
+async def exploration_map(
+    layer: str = Query("occupancy", pattern="^(occupancy|colour|probability)$"),
+    crop: bool = True,
+    mark_row: Optional[int] = None,
+    mark_col: Optional[int] = None,
+) -> Response:
+    """Mapa SLAM (siatka zajętości z Local Grid) z robotem, trajektorią, ścieżką A* i celem —
+    to samo co rysuje aplikacja, ale jako PNG do przeglądarki. layer=colour / probability dokłada
+    warstwę z wątku kamer (gdy ma dane). Paleta i orientacja (+y w górę) jak w aplikacji."""
+    snapshot = manager.get_latest_snapshot()
+    if snapshot is None or snapshot.cells is None or snapshot.origin_xy is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Brak mapy — uruchom eksplorację i poczekaj na pierwszą iterację.",
+        )
+    grid = GridSpec(snapshot.origin_xy[0], snapshot.origin_xy[1], snapshot.half_extent, snapshot.resolution)
+
+    worker = manager.get_camera_worker()
+    camera_state = worker.get_state() if worker is not None else None
+    overlay = weight = None
+    cameras = {}
+    # Kadr wspólny dla wszystkich warstw (znane komórki siatki + widziane przez kamery), żeby
+    # mapy wyświetlane obok siebie miały identyczny kadr i skalę.
+    crop_to = snapshot.cells != UNKNOWN
+    if camera_state is not None and camera_state.grid == grid:
+        crop_to = crop_to | camera_state.observed
+        cameras = {name: p.view.odom_T_cam for name, p in camera_state.projections.items()}
+        if layer == "colour":
+            overlay, weight = colour_layer_overlay(camera_state.colour, camera_state.observed)
+        elif layer == "probability" and camera_state.probability is not None:
+            overlay, weight = probability_layer_overlay(camera_state.probability, camera_state.probability_observed)
+
+    robot = snapshot.robot or {}
+
+    def render() -> bytes:
+        image = topdown_image(
+            grid,
+            snapshot.cells,
+            overlay,
+            weight,
+            cameras,
+            robot_xy=(robot["x"], robot["y"]) if robot else None,
+            robot_yaw=robot.get("yaw"),
+            trajectory=snapshot.trajectory,
+            path=snapshot.path,
+            goal=snapshot.goal,
+            crop=crop,
+            crop_to=crop_to,
+            mark=(mark_row, mark_col) if mark_row is not None and mark_col is not None else None,
+        )
+        return to_png(image)
+
+    return Response(await run_in_threadpool(render), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.websocket("/stream")
