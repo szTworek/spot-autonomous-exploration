@@ -7,10 +7,11 @@ Podgląd w przeglądarce: panel GET /debug
 
 from __future__ import annotations
 
+import asyncio
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -20,6 +21,7 @@ from services.camera_mapping.render import (
     colour_layer_overlay,
     overlay_image,
     probability_layer_overlay,
+    to_jpeg,
     to_png,
     topdown_image,
     view_jpeg,
@@ -64,6 +66,11 @@ def _projection(state: CameraMappingState, source: str) -> ViewProjection:
             detail=f"Brak obrazu z kamery '{source}'. Dostępne: {sorted(state.projections)}.",
         )
     return projection
+
+def _mjpeg_part(jpeg: bytes) -> bytes:
+    """Jedna klatka strumienia multipart/x-mixed-replace (MJPEG)."""
+    header = b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+    return header + str(len(jpeg)).encode() + b"\r\n\r\n" + jpeg + b"\r\n"
 
 
 def _mark(row: Optional[int], col: Optional[int]) -> Optional[tuple[int, int]]:
@@ -152,9 +159,32 @@ async def camera_overlay(
             mark_pixel=(u, v) if u is not None and v is not None else None,
             probability=probability,
         )
-        return to_png(image)
+        return to_jpeg(image)
 
-    return Response(await run_in_threadpool(render), media_type="image/png", headers=_NO_CACHE)
+    return Response(await run_in_threadpool(render), media_type="image/jpeg", headers=_NO_CACHE)
+
+
+@router.get("/{source}/live.mjpg")
+async def camera_live(source: str) -> StreamingResponse:
+    """Podgląd na żywo (MJPEG: przeglądarka pokazuje go w <img> jak wideo) z wątku podglądu —
+    same JPEG-i z robota, kilka klatek/s, niezależnie od wolniejszego cyklu mapowania."""
+    preview = manager.get_camera_preview()
+    if preview is None or source not in preview.sources:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Brak podglądu tej kamery — uruchom eksplorację (camera_preview_hz > 0).",
+        )
+
+    async def frames():
+        last_seq = -1
+        while preview.is_alive() or (preview.latest(source) and preview.latest(source).seq != last_seq):
+            frame = preview.latest(source)
+            if frame is not None and frame.seq != last_seq:
+                last_seq = frame.seq
+                yield _mjpeg_part(frame.jpeg)
+            await asyncio.sleep(0.03)
+
+    return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame", headers=_NO_CACHE)
 
 
 @router.post("/{source}/project")

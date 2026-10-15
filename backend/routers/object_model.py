@@ -7,6 +7,7 @@ Odpowiednik prob_map_poc/app.py; logika jest w services/object_probability/workb
 
 from __future__ import annotations
 
+import io
 import time
 from pathlib import Path
 
@@ -67,8 +68,6 @@ def _run_job(job, *args):
 
 
 def _mask_png(mask) -> bytes:
-    import io
-
     buffer = io.BytesIO()
     Image.fromarray(mask.astype("uint8") * 255).save(buffer, format="PNG")
     return buffer.getvalue()
@@ -102,10 +101,18 @@ async def upload_reference(request: Request, name: str = "image.jpg") -> dict:
 
 @router.post("/api/capture")
 async def capture_reference(req: CaptureRequest) -> dict:
-    """Zapisuje najnowsze zdjęcie z kamery Spota (z wątku kamer) jako referencję.
+    """Zapisuje najnowsze zdjęcie z kamery Spota jako referencję — klatkę z podglądu na żywo
+    (to, co widać na stronie), a bez podglądu ostatnią klatkę wątku mapowania.
 
     Zapisywany jest oryginalny, nieobrócony obraz — w tej samej orientacji model widzi obraz na żywo.
     """
+    name = f"spot_{req.source}_{time.strftime('%Y%m%d_%H%M%S')}"
+    preview = manager.get_camera_preview()
+    frame = preview.latest(req.source) if preview is not None else None
+    if frame is not None:
+        saved, duplicate = workbench.store.add(Image.open(io.BytesIO(frame.jpeg)), name)
+        return {"name": saved, "duplicate": duplicate}
+
     worker = manager.get_camera_worker()
     camera_state = worker.get_state() if worker is not None else None
     if camera_state is None:
@@ -116,8 +123,7 @@ async def capture_reference(req: CaptureRequest) -> dict:
     projection = camera_state.projections.get(req.source)
     if projection is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Brak kamery {req.source}.")
-    image = Image.fromarray(projection.view.rgb)
-    saved, duplicate = workbench.store.add(image, f"spot_{req.source}_{time.strftime('%Y%m%d_%H%M%S')}")
+    saved, duplicate = workbench.store.add(Image.fromarray(projection.view.rgb), name)
     return {"name": saved, "duplicate": duplicate}
 
 

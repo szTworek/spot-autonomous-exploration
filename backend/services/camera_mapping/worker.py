@@ -23,7 +23,7 @@ from services.autonomous_exploration.cell_constants import FREE, OCCUPIED, UNKNO
 
 from .layers import OBSTACLE_MAX_HEIGHT_M, ColourLayer, MatchStats, ProbabilityLayer, match_metric
 from .projection import GridSpec, ViewProjection, pixel_ray_odom, project_pixel, project_view
-from .spot_capture import capture_responses, responses_to_views
+from .spot_capture import capture_responses, responses_to_views, start_capture
 
 LOGGER = logging.getLogger(__name__)
 
@@ -172,6 +172,7 @@ class CameraMappingWorker(threading.Thread):
         )
         if self._probability_model is None and self.config.object_model_path:
             self._load_probability_model()
+        pending = None  # pobieranie następnej paczki obrazów, rozpoczęte w trakcie bieżącego cyklu
         while not self._stop_event.is_set():
             if self._reload_requested.is_set():
                 self._reload_requested.clear()
@@ -179,20 +180,23 @@ class CameraMappingWorker(threading.Thread):
                 self._probability = ProbabilityLayer(self.grid.size)
             started = time.perf_counter()
             try:
-                self._run_cycle(started)
+                pending = self._run_cycle(started, pending)
             except Exception as exc:  # noqa: BLE001 - błąd cyklu nie zatrzymuje wątku
                 LOGGER.exception("Błąd cyklu mapowania kamer.")
+                pending = None
                 with self._lock:
                     self._errors += 1
                     self._last_error = f"{type(exc).__name__}: {exc}"[:300]
-            self._stop_event.wait(max(0.05, self.config.period - (time.perf_counter() - started)))
+            self._stop_event.wait(max(0.0, self.config.period - (time.perf_counter() - started)))
         LOGGER.info("Mapowanie kamer: stop po %d cyklach.", self._cycle)
 
-    def _run_cycle(self, started: float) -> None:
+    def _run_cycle(self, started: float, pending: Optional[Any] = None) -> Optional[Any]:
+        """Jeden cykl; zwraca rozpoczęte pobieranie następnej paczki (albo None)."""
         responses, capture_errors = capture_responses(
-            self._image_client, list(self.config.sources), self.config.timeout
+            self._image_client, list(self.config.sources), self.config.timeout, pending
         )
         capture_s = time.perf_counter() - started
+        next_capture = start_capture(self._image_client, list(self.config.sources), self.config.timeout)
         received_bytes = sum(len(r.shot.image.data) for r in responses)
         views, decode_errors = responses_to_views(responses)
         floor_z = self._floor_z()
@@ -284,6 +288,7 @@ class CameraMappingWorker(threading.Thread):
                 "observed_cells": int(observed.sum()),
                 "match_last": match.to_dict() if match is not None else None,
             }
+        return next_capture
 
     def _load_probability_model(self) -> None:
         """Ładuje model P(obiekt) w tym wątku (DINOv2 ładuje się kilka sekund — nie blokuje silnika)."""
