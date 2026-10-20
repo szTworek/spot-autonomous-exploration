@@ -3,18 +3,46 @@ import { useState } from 'react';
 import { Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { BackendImage } from '@/components/backend-image';
+import { CameraStrip } from '@/components/camera-strip';
 import { ExplorationMap } from '@/components/exploration-map';
+import { MapLayerTabs, type MapLayer } from '@/components/map-layer-tabs';
 import { API_BASE_URL, EXPLORATION_STREAM_URL } from '@/constants/api';
 import { MONO, UI } from '@/constants/ui';
 import { useExplorationStream } from '@/hooks/use-exploration-stream';
 import { useMission } from '@/hooks/use-mission';
+import { usePolling } from '@/hooks/use-polling';
 import { confirmAction } from '@/lib/confirm';
 import { pingBackend, runHelloSpot } from '@/services/diagnostics-api';
 import { startExploration, stopExploration } from '@/services/exploration-api';
-import type { ExplorationStatus } from '@/types/exploration';
+import type { ExplorationStatus, SearchInfo, StatusMessage } from '@/types/exploration';
 import { MISSION_MODE_LABELS } from '@/types/mission';
 
 const ACTIVE_STATUSES: ExplorationStatus[] = ['connecting', 'running'];
+
+const LAYER_REFRESH_MS = 2000;
+
+const SEARCH_TEXT: Record<SearchInfo['mode'], string> = {
+  EXPLORE: 'Szukanie: przeszukuję teren.',
+  VERIFY: 'Szukanie: sprawdzam podejrzany obiekt.',
+  FOUND: 'Obiekt znaleziony.',
+};
+
+function searchNote(search: SearchInfo | null | undefined, statusMessage: StatusMessage): string {
+  const parts: string[] = [];
+  if (search) {
+    parts.push(SEARCH_TEXT[search.mode]);
+    if (search.target) {
+      parts.push(
+        `Cel x ${search.target[0].toFixed(2)} y ${search.target[1].toFixed(2)}, P=${search.probability.toFixed(2)}.`
+      );
+    }
+  }
+  if (statusMessage.vision === 'off' && statusMessage.mode !== 'mock') {
+    parts.push('Wykrywanie obiektu wyłączone (VISION=off) — robot tylko eksploruje teren.');
+  }
+  return parts.length > 0 ? parts.join(' ') : 'Szukanie obiektu rusza po starcie misji.';
+}
 
 const STATUS_TEXT: Record<ExplorationStatus, string> = {
   idle: 'IDLE',
@@ -37,17 +65,19 @@ export default function MissionScreen() {
   const { mode, targetPhoto } = useMission();
   const { snapshot, status, statusMessage } = useExplorationStream();
   const [pendingAction, setPendingAction] = useState<'start' | 'stop' | null>(null);
+  const [layer, setLayer] = useState<MapLayer>('live');
 
   const active = ACTIVE_STATUSES.includes(status);
   const startDisabled = active || pendingAction !== null;
   const stopDisabled = !active || pendingAction !== null;
   const isFind = mode === 'find-object';
+  const layerTick = usePolling(active && layer !== 'live', LAYER_REFRESH_MS);
 
   async function handleStart() {
     setPendingAction('start');
     try {
-      // Tryb "znajdź obiekt" nie ma jeszcze własnego backendu — uruchamia zwykłą eksplorację.
-      await startExploration();
+      // "Znajdź obiekt" = cel wybierany z mapy przeszukania (belief), eksploracja = frontiery.
+      await startExploration(isFind ? 'belief' : 'frontier');
     } catch (error) {
       Alert.alert('Start', error instanceof Error ? error.message : 'Nie udało się wystartować misji');
     } finally {
@@ -148,8 +178,18 @@ export default function MissionScreen() {
         </Pressable>
       </View>
 
+      <MapLayerTabs value={layer} onChange={setLayer} />
+
       <View style={styles.mapArea}>
-        <ExplorationMap snapshot={snapshot} />
+        {layer === 'live' ? (
+          <ExplorationMap snapshot={snapshot} />
+        ) : (
+          <BackendImage
+            uri={`${API_BASE_URL}/exploration/map.png?layer=${layer}&t=${layerTick}`}
+            placeholder="brak danych tej warstwy"
+            style={styles.layerImage}
+          />
+        )}
         {isFind && targetPhoto !== null ? (
           <View style={styles.targetThumb}>
             <Image source={{ uri: targetPhoto.uri }} style={styles.targetImage} resizeMode="cover" />
@@ -181,11 +221,11 @@ export default function MissionScreen() {
 
       {isFind ? (
         <View style={styles.findNote}>
-          <Text style={styles.findNoteText}>
-            Rozpoznawanie obrazu jeszcze nie działa — przebieg jest identyczny jak eksploracja terenu.
-          </Text>
+          <Text style={styles.findNoteText}>{searchNote(snapshot?.search, statusMessage)}</Text>
         </View>
       ) : null}
+
+      <CameraStrip active={active} />
 
       <View style={styles.buttons}>
         <Pressable
@@ -306,6 +346,11 @@ const styles = StyleSheet.create({
     color: '#cbd5e1',
     fontSize: 14,
     fontWeight: '800',
+  },
+  layerImage: {
+    backgroundColor: UI.background,
+    height: '100%',
+    width: '100%',
   },
   mapArea: {
     alignItems: 'center',
