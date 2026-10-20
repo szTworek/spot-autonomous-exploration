@@ -1,0 +1,11 @@
+# Vision on — backend z GPU NVIDIA do wykrywania obiektu.
+# Włączasz to w .env obok docker-compose.yml (patrz .env.example), nie trzeba nic dopisywać do komend.
+services:
+  backend:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

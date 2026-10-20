@@ -1,0 +1,3 @@
+# Kontener instaluje własne node_modules — te z Windowsa nie mogą ich nadpisać przy COPY . .
+node_modules
+.expo

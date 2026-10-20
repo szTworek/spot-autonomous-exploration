@@ -24,7 +24,8 @@ def connect_robot(hostname: str, username: str, password: str) -> "Robot":
     sdk = bosdyn.client.create_standard_sdk("AutonomousExplorationBackend")
     robot = sdk.create_robot(hostname)
     robot.authenticate(username, password)
-    robot.time_sync.wait_for_sync()
+    # Domyślne 3 s nie wystarcza przez hotspot Wi-Fi (duże opóźnienia).
+    robot.time_sync.wait_for_sync(timeout_sec=15)
     return robot
 
 
@@ -62,9 +63,18 @@ def send_velocity_body(
     v_x: float,
     v_y: float,
     v_rot: float,
-) -> None:
+) -> int:
     cmd = RobotCommandBuilder.synchro_velocity_command(v_x=v_x, v_y=v_y, v_rot=v_rot)
-    command_client.robot_command(cmd, end_time_secs=time.time() + VELOCITY_CMD_HORIZON_S)
+    return command_client.robot_command(cmd, end_time_secs=time.time() + VELOCITY_CMD_HORIZON_S)
+
+
+def velocity_feedback_status(command_client: RobotCommandClient, cmd_id: int) -> str:
+    """Status komendy prędkości wg robota (diagnostyka, np. STATUS_PROCESSING / STATUS_COMMAND_TIMED_OUT)."""
+    from bosdyn.api import basic_command_pb2
+
+    fb = command_client.robot_command_feedback(cmd_id)
+    mob = fb.feedback.synchronized_feedback.mobility_command_feedback
+    return basic_command_pb2.RobotCommandFeedbackStatus.Status.Name(mob.status)
 
 
 def stop_robot(command_client: RobotCommandClient) -> None:

@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     spot_mode: str = "real"
     mock_loop: bool = False
 
+    # --- Vision: warstwa P(obiekt) z modelu (wymaga requirements-vision.txt i GPU) ---
+    # off = kamery mapują tylko kolory, obiekt nie jest wykrywany.
+    vision: bool = False
+
     # --- Połączenie z robotem Spot ---
     spot_hostname: str = ""
     spot_username: str = ""

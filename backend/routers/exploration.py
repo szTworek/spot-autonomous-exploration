@@ -34,13 +34,20 @@ router = APIRouter(prefix="/exploration", tags=["exploration"])
 def _status_payload() -> dict:
     """Status sesji wzbogacony o tryb pracy backendu (real/mock) — frontend to pokazuje."""
     settings = get_settings()
-    return {**manager.get_status(), "mode": "mock" if settings.is_mock else "real"}
+    return {
+        **manager.get_status(),
+        "mode": "mock" if settings.is_mock else "real",
+        "vision": "on" if settings.vision else "off",
+    }
 
 
 @router.post("/start")
 async def start_exploration(params: Optional[ExplorationParams] = None) -> dict:
     settings = get_settings()
     effective = params or ExplorationParams()
+    if not settings.vision:
+        # Bez vision nie liczymy P(obiekt) — wątek kamer mapuje tylko kolory.
+        effective = effective.model_copy(update={"object_probability": False})
     try:
         manager.start(
             params=effective,

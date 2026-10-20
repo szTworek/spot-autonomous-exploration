@@ -1,0 +1,13 @@
+# Tryb developerski — docker compose wczytuje ten plik automatycznie.
+# Kod backendu jest podmontowany z dysku, a uvicorn restartuje się po zapisie pliku.
+services:
+  backend:
+    volumes:
+      - ./backend:/app
+      # Przykrywa lokalny venv z Windowsa pustym wolumenem (kontener ma własne paczki).
+      - /app/venv
+    environment:
+      # Na Windowsie zmiany w podmontowanym folderze nie generują zdarzeń w kontenerze — trzeba pollować.
+      - WATCHFILES_FORCE_POLLING=true
+      - PYTHONDONTWRITEBYTECODE=1
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
