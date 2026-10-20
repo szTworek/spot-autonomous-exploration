@@ -9,7 +9,7 @@ mapa na ekranie wyglądała sensownie. Nie ma tu żadnego związku z prawdziwą
 logiką eksploracji — ta żyje w engine.py i w trybie mock się nie wykonuje.
 
 Użycie:
-    venv\\Scripts\\python.exe tools\\generate_mock_session.py
+    venv\\Scripts\\python.exe mock\\generate_session.py
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from services.autonomous_exploration.cell_constants import (  # noqa: E402
 )
 from services.autonomous_exploration.snapshot import encode_grid  # noqa: E402
 
-OUTPUT = BACKEND_DIR / "mock_data" / "exploration_session.json"
+OUTPUT = Path(__file__).resolve().parent / "data" / "exploration_session.json"
 
 # --- Parametry nagrania ---
 HALF_EXTENT = 8.0

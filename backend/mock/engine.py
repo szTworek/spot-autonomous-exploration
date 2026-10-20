@@ -1,11 +1,12 @@
 """Silnik eksploracji w trybie mock — odtwarza nagraną sesję z pliku JSON.
 
 Nie ma tu żadnej symulacji ani logiki eksploracji: klatki są wczytywane z
-mock_data/exploration_session.json i publikowane w tempie nagrania. Interfejs
+data/exploration_session.json i publikowane w tempie nagrania. Przy goal_strategy=belief
+do klatek doklejany jest przebieg szukania obiektu z data/search.json. Interfejs
 publiczny jest identyczny jak w ExplorationEngine, więc manager i routery
 traktują oba silniki tak samo, a frontend nie widzi różnicy.
 
-Nagranie regenerujesz przez tools/generate_mock_session.py.
+Nagranie regenerujesz przez mock/generate_session.py.
 """
 
 from __future__ import annotations
@@ -13,11 +14,10 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
 from pathlib import Path
 from typing import Optional
 
-from .engine import (
+from services.autonomous_exploration.engine import (
     STATUS_CONNECTING,
     STATUS_ERROR,
     STATUS_FINISHED,
@@ -25,12 +25,14 @@ from .engine import (
     STATUS_RUNNING,
     STATUS_STOPPED,
 )
-from .params import ExplorationParams
-from .snapshot import MapSnapshot
+from services.autonomous_exploration.params import ExplorationParams
+from services.autonomous_exploration.snapshot import MapSnapshot
 
 LOGGER = logging.getLogger(__name__)
 
-DEFAULT_FIXTURE = Path(__file__).resolve().parents[2] / "mock_data" / "exploration_session.json"
+DATA_DIR = Path(__file__).resolve().parent / "data"
+DEFAULT_FIXTURE = DATA_DIR / "exploration_session.json"
+SEARCH_FIXTURE = DATA_DIR / "search.json"
 
 # Udawane opóźnienie "łączenia się ze Spotem", żeby stan `connecting` był widoczny w UI.
 _CONNECT_DELAY_S = 0.8
@@ -109,7 +111,7 @@ class MockExplorationEngine:
         if not self._fixture_path.exists():
             raise FileNotFoundError(
                 f"Brak nagrania dla trybu mock: {self._fixture_path}. "
-                "Wygeneruj je: python tools/generate_mock_session.py"
+                "Wygeneruj je: python mock/generate_session.py"
             )
         payload = json.loads(self._fixture_path.read_text(encoding="utf-8"))
         frames = payload.get("frames") or []
@@ -117,6 +119,20 @@ class MockExplorationEngine:
             raise ValueError(f"Nagranie {self._fixture_path} nie zawiera klatek.")
         period = float(payload.get("period") or self.params.period)
         return frames, period
+
+    def _load_search_phases(self) -> list[dict]:
+        """Fazy szukania obiektu — tylko w misji szukania, jak w ExplorationEngine."""
+        if self.params.goal_strategy != "belief":
+            return []
+        return json.loads(SEARCH_FIXTURE.read_text(encoding="utf-8"))["phases"]
+
+    @staticmethod
+    def _phase_for(phases: list[dict], frame_no: int) -> Optional[dict]:
+        current = None
+        for phase in phases:
+            if phase["from_frame"] <= frame_no:
+                current = phase
+        return current
 
     def run(self) -> None:
         try:
@@ -128,6 +144,7 @@ class MockExplorationEngine:
     def _run_inner(self) -> None:
         self._set_status(STATUS_CONNECTING)
         frames, period = self._load_frames()
+        phases = self._load_search_phases()
         LOGGER.info(
             "Mock: odtwarzam %d klatek z %s (period=%.2fs, loop=%s).",
             len(frames),
@@ -144,7 +161,7 @@ class MockExplorationEngine:
         iteration = 0
 
         while True:
-            for frame in frames:
+            for frame_no, frame in enumerate(frames, start=1):
                 if self._stop_event.is_set():
                     LOGGER.info("Mock: żądanie zatrzymania.")
                     self._set_status(STATUS_STOPPED)
@@ -152,7 +169,8 @@ class MockExplorationEngine:
 
                 iteration += 1
                 last = frame is frames[-1] and not self._loop
-                self._publish(self._to_snapshot(frame, iteration, last))
+                phase = self._phase_for(phases, frame_no)
+                self._publish(self._to_snapshot(frame, iteration, last, phase))
 
                 if self._stop_event.wait(period):
                     self._set_status(STATUS_STOPPED)
@@ -164,10 +182,15 @@ class MockExplorationEngine:
 
         self._set_status(STATUS_FINISHED)
 
-    def _to_snapshot(self, frame: dict, iteration: int, last: bool) -> MapSnapshot:
+    def _to_snapshot(
+        self, frame: dict, iteration: int, last: bool, phase: Optional[dict] = None
+    ) -> MapSnapshot:
         """Klatka z JSON-a → MapSnapshot. Numer iteracji nadajemy sami (liczy się przy loop)."""
         origin = frame.get("origin_xy")
         status = STATUS_FINISHED if last else STATUS_RUNNING
+        message = frame.get("message")
+        if phase is not None and phase.get("message"):
+            message = phase["message"]
         return MapSnapshot(
             iteration=iteration,
             status=status,
@@ -181,5 +204,6 @@ class MockExplorationEngine:
             goal=frame.get("goal"),
             path_inflation_cells=int(frame.get("path_inflation_cells") or 0),
             grid=frame.get("grid"),
-            message=frame.get("message"),
+            message=message,
+            search=phase["search"] if phase is not None else None,
         )

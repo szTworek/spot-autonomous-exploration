@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Optional
+from typing import Any, Callable, Optional
 
 from .engine import (
     STATUS_CONNECTING,
@@ -18,7 +18,6 @@ from .engine import (
 from services.camera_mapping.preview import CameraPreview
 from services.camera_mapping.worker import CameraMappingWorker
 
-from .mock_engine import MockExplorationEngine
 from .params import ExplorationParams
 from .snapshot import MapSnapshot
 
@@ -38,8 +37,14 @@ class ExplorationConfigError(RuntimeError):
 class ExplorationManager:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._engine: Optional[ExplorationEngine | MockExplorationEngine] = None
+        self._engine: Optional[Any] = None
         self._thread: Optional[threading.Thread] = None
+        self._engine_factory: Optional[Callable[[ExplorationParams], Any]] = None
+
+    def use_engine_factory(self, factory: Callable[[ExplorationParams], Any]) -> None:
+        """Podmienia silnik na inny o tym samym interfejsie (np. mock z folderu backend/mock).
+        Taki silnik nie łączy się ze Spotem, więc dane logowania nie są wtedy wymagane."""
+        self._engine_factory = factory
 
     def is_running(self) -> bool:
         with self._lock:
@@ -60,10 +65,9 @@ class ExplorationManager:
         password: str,
         estop_name: str,
         estop_timeout_sec: float,
-        mock: bool = False,
-        mock_loop: bool = False,
     ) -> None:
-        if not mock and not (hostname and username and password):
+        factory = self._engine_factory
+        if factory is None and not (hostname and username and password):
             raise ExplorationConfigError(
                 "Brak danych logowania do Spota (SPOT_HOSTNAME/SPOT_USERNAME/SPOT_PASSWORD)."
             )
@@ -71,9 +75,8 @@ class ExplorationManager:
             if self._thread is not None and self._thread.is_alive():
                 raise ExplorationAlreadyRunningError("Sesja eksploracji już trwa.")
 
-            engine: ExplorationEngine | MockExplorationEngine
-            if mock:
-                engine = MockExplorationEngine(params=params, loop=mock_loop)
+            if factory is not None:
+                engine = factory(params)
             else:
                 engine = ExplorationEngine(
                     params=params,
@@ -89,7 +92,7 @@ class ExplorationManager:
             self._engine = engine
             self._thread = thread
             thread.start()
-            LOGGER.info("Sesja eksploracji wystartowana (mock=%s).", mock)
+            LOGGER.info("Sesja eksploracji wystartowana (%s).", type(engine).__name__)
 
     def stop(self, join_timeout: float = 15.0) -> bool:
         """Żąda zatrzymania i czeka na zakończenie wątku. Zwraca True, jeśli była aktywna sesja."""

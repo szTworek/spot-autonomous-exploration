@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 from fastapi import APIRouter, HTTPException, status
 from starlette.concurrency import run_in_threadpool
 
@@ -29,11 +27,6 @@ async def hello_spot() -> dict:
         )
 
     settings = get_settings()
-    if settings.is_mock:
-        # Tryb mock: nie ma do czego się łączyć — udajemy udany przebieg.
-        await asyncio.sleep(0.5)
-        return {"ok": True, "message": "Mock: Hello Spot wykonany (bez robota)."}
-
     try:
         return await run_in_threadpool(
             run_hello_spot,
