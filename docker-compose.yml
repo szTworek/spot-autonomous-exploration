@@ -4,6 +4,11 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      args:
+        - VISION=${VISION:-off}
+    environment:
+      # on = wykrywanie obiektu (wymaga GPU, patrz docker-compose.vision.yml), off = bez
+      - VISION=${VISION:-off}
     ports:
       - "8000:8000"
     restart: unless-stopped
@@ -19,7 +24,8 @@ services:
     environment:
       # TUTAJ PODAC TRZEBA ADRES HOTSPOTU LAPTOPA
       - REACT_NATIVE_PACKAGER_HOSTNAME=192.168.137.1
-      - EXPO_OFFLINE=1
+      # Expo Go wymaga zalogowania w CLI — token z expo.dev, wpisany w .env obok tego pliku
+      - EXPO_TOKEN=${EXPO_TOKEN:-}
       - EXPO_ROUTER_DISABLE_RN_NAVIGATION_CHECK=1
       - EXPO_PUBLIC_API_URL=http://192.168.137.1:8000
     restart: unless-stopped
