@@ -80,6 +80,15 @@ class MockExplorationEngine:
         with self._lock:
             return self._latest
 
+    # Mock nie ma wątku kamer — routery kamer odpowiadają wtedy jak real bez obrazu.
+    @property
+    def camera_worker(self) -> None:
+        return None
+
+    @property
+    def camera_preview(self) -> None:
+        return None
+
     def is_terminal(self) -> bool:
         return self.status in (STATUS_FINISHED, STATUS_STOPPED, STATUS_ERROR)
 
