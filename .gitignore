@@ -9,9 +9,20 @@ __pycache__/
 venv/
 .venv/
 
+# --- Wyniki skryptów diagnostycznych (zdjęcia z robota) ---
+spot_camera_check/
+
 # --- IDE ---
 .idea/
 
 # --- OS ---
 .DS_Store
 Thumbs.db
+
+# --- Modele (artefakty budowane w prob_map_poc) ---
+backend/models/*.pkl
+
+# --- Zdjęcia referencyjne obiektu (/object-model) ---
+backend/object_references/
+
+*.pkl

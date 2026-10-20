@@ -15,6 +15,9 @@ from .engine import (
     STATUS_RUNNING,
     ExplorationEngine,
 )
+from services.camera_mapping.preview import CameraPreview
+from services.camera_mapping.worker import CameraMappingWorker
+
 from .mock_engine import MockExplorationEngine
 from .params import ExplorationParams
 from .snapshot import MapSnapshot
@@ -108,11 +111,15 @@ class ExplorationManager:
             running = self._is_running_locked()
         if engine is None:
             return {"status": STATUS_IDLE, "running": False, "iteration": 0, "error": None}
+        snapshot = engine.get_latest_snapshot()
         return {
             "status": engine.status,
             "running": running,
             "iteration": engine.iteration,
             "error": engine.error,
+            "goal_strategy": engine.params.goal_strategy,
+            "search": snapshot.search if snapshot is not None else None,  # tryb EXPLORE/VERIFY/FOUND + cel
+            "message": snapshot.message if snapshot is not None else None,
         }
 
     def get_latest_snapshot(self) -> Optional[MapSnapshot]:
@@ -121,6 +128,20 @@ class ExplorationManager:
         if engine is None:
             return None
         return engine.get_latest_snapshot()
+
+    def get_camera_preview(self) -> Optional[CameraPreview]:
+        """Podgląd kamer na żywo bieżącej sesji (None, gdy wyłączony lub brak sesji)."""
+        with self._lock:
+            engine = self._engine
+        return engine.camera_preview if engine is not None else None
+
+    def get_camera_worker(self) -> Optional[CameraMappingWorker]:
+        """Wątek kamer bieżącej (lub ostatniej) sesji — po zakończeniu zostają jego ostatnie dane."""
+        with self._lock:
+            engine = self._engine
+        if engine is None:
+            return None
+        return engine.camera_worker
 
 
 # Singleton współdzielony przez routery.

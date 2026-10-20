@@ -1,0 +1,347 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Spot backend debug</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #161616; color: #ddd; font: 14px system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid #2c2c2c; }
+  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  header nav { margin-left: auto; display: flex; gap: 8px; }
+  main { padding: 16px 20px 60px; display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); gap: 16px; }
+  section { background: #1e1e1e; border: 1px solid #2c2c2c; border-radius: 8px; padding: 12px 14px; }
+  h2 { font-size: 15px; margin: 0 0 10px; color: #fff; display: flex; gap: 10px; align-items: center; }
+  h2 small { color: #888; font-weight: normal; }
+  a.button, button, select { background: #333; color: #eee; border: 1px solid #555; padding: 6px 12px;
+    border-radius: 5px; cursor: pointer; font: inherit; text-decoration: none; }
+  button:hover, a.button:hover { background: #444; }
+  button:disabled { opacity: .45; pointer-events: none; }
+  .primary { background: #2563eb !important; border-color: #2563eb !important; color: #fff !important; }
+  .danger { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .pill { padding: 2px 9px; border-radius: 10px; font-size: 12px; background: #3f3f46; }
+  .pill.running, .pill.connecting { background: #14532d; color: #86efac; }
+  .pill.error { background: #7f1d1d; color: #fecaca; }
+  .warn { color: #fbbf24; font-size: 13px; }
+  pre { background: #0d0d0d; border: 1px solid #2c2c2c; border-radius: 6px; padding: 8px; margin: 8px 0 0;
+    font: 12px ui-monospace, monospace; white-space: pre-wrap; max-height: 260px; overflow: auto; }
+  .maps { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+  .maps figure { margin: 0; }
+  .maps figcaption { color: #aaa; font-size: 12px; margin-bottom: 4px; }
+  .maps img { width: 100%; display: block; background: #3f3f46; border-radius: 6px; min-height: 120px; }
+  @media (max-width: 900px) { .maps, main { grid-template-columns: 1fr; } }
+  #cams { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 10px; }
+  .cam img { width: 100%; display: block; border-radius: 4px; cursor: crosshair; background: #000; }
+  .cam .cam-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; color: #aaa; font-size: 12px; }
+  .cam .cam-bar button { padding: 3px 8px; font-size: 12px; margin-left: auto; }
+  #logs { max-height: 420px; }
+  .l-WARNING { color: #fbbf24; } .l-ERROR, .l-CRITICAL { color: #f87171; } .l-INFO { color: #cbd5e1; }
+  .wide { grid-column: 1 / -1; }
+  .muted { color: #888; }
+  /* reference photos (object_model.js) */
+  #drop { border: 2px dashed #555; border-radius: 8px; padding: 18px; text-align: center; color: #aaa; cursor: pointer; }
+  #drop.over { border-color: #2563eb; background: #1e2a44; color: #fff; }
+  .status { margin-top: 8px; min-height: 20px; color: #9ca3af; }
+  .status.busy::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px;
+    border: 2px solid #666; border-top-color: #fff; border-radius: 50%; animation: spin 0.8s linear infinite; }
+  .status.error { color: #f87171; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #ref-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-top: 10px; }
+  .card { background: #202020; border: 1px solid #2f2f2f; border-radius: 8px; overflow: hidden; }
+  .card canvas { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #000; cursor: pointer; }
+  .card .meta { display: flex; align-items: center; gap: 6px; padding: 8px 10px; }
+  .card .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #aaa; font-size: 12px; }
+  .badge { font-size: 11px; padding: 2px 7px; border-radius: 10px; white-space: nowrap; }
+  .b-auto { background: #14532d; color: #86efac; } .b-check { background: #713f12; color: #fde68a; }
+  .b-edited { background: #1e3a8a; color: #bfdbfe; } .b-none { background: #3f3f46; color: #d4d4d8; }
+  .card .meta button { padding: 3px 8px; font-size: 12px; }
+  #build-log { display: none; }
+  #editor { position: fixed; inset: 0; background: rgba(0,0,0,.92); display: none; flex-direction: column; z-index: 10; }
+  #editor .bar { display: flex; gap: 8px; padding: 12px; align-items: center; flex-wrap: wrap; }
+  #editor .bar span { color: #aaa; margin-left: auto; }
+  #editor .stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; padding: 0 12px 12px; }
+  #editor canvas { max-width: 100%; max-height: 100%; cursor: crosshair; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Spot backend</h1>
+  <span class="pill" id="status-pill">idle</span>
+  <span class="muted" id="status-text"></span>
+  <nav>
+    <a class="button" href="#object-model">Reference photos ↓</a>
+    <a class="button" href="/docs" target="_blank">API docs</a>
+  </nav>
+</header>
+<main>
+  <section>
+    <h2>Session</h2>
+    <div class="row">
+      <label><input type="checkbox" id="dry-run" checked> dry run (robot does not power on or move)</label>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <label><input type="checkbox" id="camera-mapping" checked> camera mapping</label>
+      <label><input type="checkbox" id="object-probability" checked> P(object)</label>
+      <label title="Goal = viewpoint with the best chance of detecting the object per second; VERIFY suspects, stop on FOUND (PROBABILITY_SEARCH_PLAN.md)">
+        <input type="checkbox" id="belief-search"> probability-driven search</label>
+      <label>live view <select id="preview-hz">
+        <option value="5">5 fps</option>
+        <option value="10">10 fps (~10 Mbit/s)</option>
+        <option value="0">off</option>
+      </select></label>
+    </div>
+    <div class="warn" id="move-warning" style="display:none; margin-top:6px">
+      Dry run is off: the robot will power on, stand up and explore on its own.</div>
+    <div class="row" style="margin-top:10px">
+      <button class="primary" id="start">Start exploration</button>
+      <button class="danger" id="stop">Stop</button>
+    </div>
+    <pre id="info">loading...</pre>
+  </section>
+  <section>
+    <h2>Camera mapping</h2>
+    <pre id="camera-status">not running</pre>
+  </section>
+
+  <section class="wide">
+    <h2>Map <small>both maps have the same framing and scale — compare them cell by cell</small></h2>
+    <div class="row">
+      <label>Right map <select id="layer">
+        <option value="probability">P(object): blue 0 &rarr; red 1</option>
+        <option value="belief">search map L(c): blue searched, red evidence</option>
+        <option value="colour">camera colours</option>
+      </select></label>
+      <span class="muted">cyan = trajectory, red = planned path, yellow = frontier goal, magenta = robot</span>
+    </div>
+    <div class="maps">
+      <figure><figcaption>SLAM occupancy grid — light = free, dark = occupied, grey = unknown</figcaption>
+        <img id="map-occupancy" alt="no map yet - start exploration"></figure>
+      <figure><figcaption id="overlay-caption">P(object) on the same grid</figcaption>
+        <img id="map-overlay" alt="no map yet - start exploration"></figure>
+    </div>
+  </section>
+
+  <section class="wide">
+    <h2>Cameras <small>click a pixel to project it onto the grid (magenta = that cell);
+      "Save as reference" stores the current frame as a reference photo below</small></h2>
+    <div class="row">
+      <select id="mode">
+        <option value="live">live (~5 fps, no overlay)</option>
+        <option value="occupancy">occupancy: green FREE, red OCCUPIED, blue UNKNOWN</option>
+        <option value="grid">grid: map cells + 1 m lines drawn into the image</option>
+        <option value="probability">P(object) heatmap</option>
+      </select>
+    </div>
+    <pre id="click-result">click result</pre>
+    <div id="cams"></div>
+  </section>
+
+  <section class="wide" id="object-model">
+    <h2>Reference photos <small>photos of the object → automatic masks → build → used live on Spot</small></h2>
+    <div class="muted">Add photos with <b>Save as reference</b> on a camera above (5–10 frames, object at different
+      spots and distances), or upload files. Click a photo to fix its mask: left click = object, right click = background.</div>
+    <div id="drop" style="margin-top:10px">Drop photos here or <u>click to choose files</u>
+      <input id="files" type="file" accept="image/*" multiple hidden></div>
+    <div class="status" id="upload-status"></div>
+    <div class="row" style="margin-top:6px">
+      <button id="propose">Propose missing masks</button>
+      <button id="repropose">Redo all automatic masks</button>
+      <button class="primary" id="build">Build model</button>
+      <span class="muted" id="live-model"></span>
+    </div>
+    <div class="status" id="mask-status"></div>
+    <div id="summary"></div>
+    <pre id="build-log"></pre>
+    <div id="ref-grid"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Backend log</h2>
+    <pre id="logs"></pre>
+  </section>
+</main>
+
+<div id="editor">
+  <div class="bar">
+    <button id="e-undo">Undo (Z)</button>
+    <button id="e-clear">Clear</button>
+    <button class="primary" id="e-save">Save mask (Enter)</button>
+    <button id="e-empty">No object in this photo</button>
+    <button id="e-cancel">Cancel (Esc)</button>
+    <span id="e-hint">Left click = object, right click = background</span>
+  </div>
+  <div class="stage"><canvas id="e-canvas"></canvas></div>
+</div>
+
+<script type="module" src="/static/object_model.js"></script>
+<script type="module">
+const $ = id => document.getElementById(id);
+const query = new URLSearchParams(location.search);  // np. ?layer=probability&mode=probability
+for (const id of ['layer', 'mode']) { if (query.get(id)) $(id).value = query.get(id); }
+let mark = null, clicked = {}, lastLogId = 0, session = {};
+let lastMapKey = '', lastOverlayKey = '', wasRunning = false;  // obrazy przeładowujemy tylko, gdy są nowe dane
+
+async function getJSON(path) {
+  const r = await fetch(path);
+  return r.ok ? r.json() : null;
+}
+
+// Podmienia obrazek dopiero po wczytaniu nowego (bez migania i bez kolejki żądań).
+function refreshImage(img, src) {
+  if (img.dataset.loading) return;
+  img.dataset.loading = '1';
+  const next = new Image();
+  next.onload = () => { img.src = next.src; delete img.dataset.loading; };
+  next.onerror = () => { delete img.dataset.loading; };
+  next.src = src;
+}
+
+// ---------------------------------------------------------------- session
+$('dry-run').onchange = () => { $('move-warning').style.display = $('dry-run').checked ? 'none' : 'block'; };
+$('start').onclick = async () => {
+  const dry = $('dry-run').checked;
+  if (!dry && !confirm('Dry run is OFF. The robot will power on, stand up and walk autonomously. Area clear?')) return;
+  const body = { dry_run: dry, camera_mapping: $('camera-mapping').checked, object_probability: $('object-probability').checked,
+    camera_preview_hz: Number($('preview-hz').value),
+    goal_strategy: $('belief-search').checked ? 'belief' : 'frontier' };
+  const r = await fetch('/exploration/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) alert('Start failed: ' + ((await r.json()).detail || r.status));
+  mark = null; clicked = {};
+  refresh();
+};
+$('stop').onclick = async () => {
+  const r = await fetch('/exploration/stop', { method: 'POST' });
+  if (!r.ok) alert('Stop: ' + ((await r.json()).detail || r.status));
+  refresh();
+};
+
+async function refresh() {
+  const info = await getJSON('/debug/info');
+  if (info) {
+    session = info.session;
+    $('status-pill').textContent = session.status;
+    $('status-pill').className = 'pill ' + session.status;
+    const search = session.search;
+    $('status-text').textContent = `iteration ${session.iteration}`
+      + (session.goal_strategy ? ` | ${session.goal_strategy}` : '')
+      + (search ? ` | ${search.mode}` + (search.target ? ` at (${search.target[0]}, ${search.target[1]}) P=${search.probability}` : '') : '')
+      + (session.message ? ` | ${session.message}` : '')
+      + (session.error ? ` - ${session.error}` : '');
+    $('start').disabled = session.running;
+    $('stop').disabled = !session.running;
+    $('info').textContent = JSON.stringify({
+      robot: info.spot_hostname, credentials: info.spot_credentials_present,
+      vision_dependencies: info.vision_dependencies, object_model_file: info.object_model_file,
+    }, null, 1);
+    const cam = info.camera;
+    $('camera-status').textContent = cam ? JSON.stringify({
+      running: cam.running, cycle: cam.cycle, rate_hz: cam.rate_hz, last_cycle: cam.last_cycle,
+      object_probability: cam.object_probability, match_running: cam.match_running,
+      errors_total: cam.errors_total, last_error: cam.last_error,
+      max_probability: Object.fromEntries(Object.entries(cam.cameras || {}).map(([k, v]) => [k, v.max_probability])),
+      search_map: cam.search,
+    }, null, 1) : 'not running';
+    const restarted = session.running && !wasRunning;
+    wasRunning = session.running;
+    refreshCameras(cam, restarted);
+    const m = mark ? `&mark_row=${mark.row}&mark_col=${mark.col}` : '';
+    const mapKey = [session.iteration, cam ? cam.cycle : 0, $('layer').value, m].join('|');
+    if (session.iteration && mapKey !== lastMapKey) {
+      lastMapKey = mapKey;
+      const t = Date.now();
+      refreshImage($('map-occupancy'), `/exploration/map.png?layer=occupancy&t=${t}${m}`);
+      refreshImage($('map-overlay'), `/exploration/map.png?layer=${$('layer').value}&t=${t}${m}`);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- cameras
+function refreshCameras(cam, restarted) {
+  const names = cam && cam.last_cycle ? cam.last_cycle.cameras_ok : [];
+  const mode = $('mode').value, t = Date.now();
+  const m = mark ? `&mark_row=${mark.row}&mark_col=${mark.col}` : '';
+  // Nakładki zmieniają się tylko z nowym cyklem mapowania (albo innym trybem / kliknięciem).
+  const overlayKey = [cam ? cam.cycle : 0, mode, m, JSON.stringify(clicked)].join('|');
+  const newOverlay = overlayKey !== lastOverlayKey;
+  lastOverlayKey = overlayKey;
+  for (const name of names) {
+    let img = $('cam-' + name);
+    if (!img) {
+      const box = document.createElement('div');
+      box.className = 'cam';
+      box.innerHTML = `<div class="cam-bar"><span>${name}</span><span class="saved"></span>
+        <button class="primary">Save as reference</button></div>`;
+      box.querySelector('button').onclick = () => saveReference(name, box.querySelector('.saved'));
+      img = document.createElement('img');
+      img.id = 'cam-' + name;
+      img.addEventListener('click', e => project(name, img, e));
+      box.appendChild(img);
+      $('cams').appendChild(box);
+    }
+    if (mode === 'live') {
+      // Strumień MJPEG: przeglądarka sama wyświetla kolejne klatki — bez odpytywania.
+      if (!img.dataset.stream || restarted) {
+        img.dataset.stream = '1';
+        img.src = `/exploration/camera/${name}/live.mjpg?t=${t}`;
+      }
+      continue;
+    }
+    if (img.dataset.stream) { delete img.dataset.stream; img.removeAttribute('src'); }
+    if (!newOverlay && img.getAttribute('src')) continue;
+    const p = clicked[name] ? `&u=${clicked[name][0]}&v=${clicked[name][1]}` : '';
+    refreshImage(img, `/exploration/camera/${name}/overlay.png?mode=${mode}&t=${t}${m}${p}`);
+  }
+}
+
+async function saveReference(name, label) {
+  label.textContent = 'saving…';
+  const r = await fetch('/object-model/api/capture', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source: name }) });
+  const data = await r.json();
+  label.textContent = !r.ok ? 'failed: ' + data.detail : data.duplicate ? `same as ${data.name}` : `saved ${data.name}`;
+  window.dispatchEvent(new CustomEvent('references-changed'));
+}
+
+async function project(name, img, e) {
+  const u = Math.round(e.offsetX * img.naturalWidth / img.clientWidth);
+  const v = Math.round(e.offsetY * img.naturalHeight / img.clientHeight);
+  const r = await fetch(`/exploration/camera/${name}/project`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ u, v }) });
+  const data = await r.json();
+  $('click-result').textContent = JSON.stringify(data, null, 1);
+  clicked = { [name]: [u, v] };
+  mark = data.grid_cell || null;
+  refresh();
+}
+
+// ---------------------------------------------------------------- logs
+async function refreshLogs() {
+  const data = await getJSON('/debug/logs?after=' + lastLogId);
+  if (!data || !data.records.length) return;
+  const box = $('logs'), atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  for (const r of data.records) {
+    const line = document.createElement('div');
+    line.className = 'l-' + r.level;
+    line.textContent = `${r.time} ${r.level.padEnd(7)} ${r.logger}: ${r.message}`;
+    box.appendChild(line);
+    lastLogId = r.id;
+  }
+  while (box.childNodes.length > 800) box.removeChild(box.firstChild);
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+function showLayerCaption() {
+  $('overlay-caption').textContent = $('layer').value === 'colour'
+    ? 'Camera colours on the same grid' : 'P(object) on the same grid — blue = looked, nothing found; red = object';
+}
+$('layer').onchange = () => { showLayerCaption(); refresh(); };
+showLayerCaption();
+$('mode').onchange = () => { lastOverlayKey = ''; refresh(); };
+setInterval(refresh, 700);
+setInterval(refreshLogs, 2000);
+refresh();
+refreshLogs();
+</script>
+</body>
+</html>

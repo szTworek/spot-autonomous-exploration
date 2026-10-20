@@ -1,15 +1,21 @@
 from contextlib import asynccontextmanager
 import logging
 import time
+from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import get_settings
-from routers import diagnostics, exploration
+from routers import camera, debug, diagnostics, exploration, object_model
+from services import debug_log
 from services.autonomous_exploration.manager import manager
 
 LOGGER = logging.getLogger("uvicorn.error")
+
+debug_log.install()  # ostatnie logi backendu widoczne w /debug
 
 
 @asynccontextmanager
@@ -59,10 +65,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
+
 app.include_router(exploration.router)
+app.include_router(camera.router)
+app.include_router(object_model.router)
+app.include_router(debug.router)
 app.include_router(diagnostics.router)
 
 
 @app.get("/")
 def read_root():
-    return {"message": "Hello World"}
+    return RedirectResponse("/debug")
