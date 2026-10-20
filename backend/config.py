@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     # off = kamery mapują tylko kolory, obiekt nie jest wykrywany.
     vision: bool = False
 
+    # --- Tryb awaryjny: uszkodzone kamery, np. "frontright" (lista po przecinku) ---
+    # Puste = normalna praca. Włączać świadomie, tylko gdy kamera Spota nie działa.
+    blind_cameras: str = ""
+
     # --- Połączenie z robotem Spot ---
     spot_hostname: str = ""
     spot_username: str = ""

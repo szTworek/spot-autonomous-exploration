@@ -55,6 +55,11 @@ class ExplorationParams(BaseModel):
         default_factory=lambda: ["frontleft", "frontright", "left", "right", "back"],
         description="Kamery (źródła <kamera>_fisheye_image + <kamera>_depth_in_visual_frame).",
     )
+    blind_cameras: list[Literal["frontleft", "frontright", "left", "right", "back"]] = Field(
+        default_factory=list,
+        description="Tryb awaryjny: uszkodzone kamery. Robot nie idzie w ich ślepy sektor "
+        "(najpierw się obraca), a wątek kamer ich nie odpytuje. Puste = normalna praca.",
+    )
     camera_min_depth: float = Field(default=0.3, gt=0.0, description="Min. głębia punktu [m].")
     camera_max_depth: float = Field(
         default=3.5, gt=0.0, description="Max. głębia punktu [m] (zasięg stereo ~4 m)."

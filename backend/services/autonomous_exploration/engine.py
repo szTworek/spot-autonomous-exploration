@@ -39,6 +39,7 @@ from services.camera_mapping.projection import GridSpec
 from services.camera_mapping.search_belief import DetectorModel
 from services.camera_mapping.worker import CameraMappingConfig, CameraMappingWorker
 
+from .degraded_mode import avoid_blind_sectors
 from .cell_constants import (
     FREE,
     OCCUPIED,
@@ -293,6 +294,8 @@ class ExplorationEngine:
             if not object_model_path.is_absolute():
                 object_model_path = BACKEND_DIR / object_model_path
 
+        # Tryb awaryjny: uszkodzonych kamer nie odpytujemy (zepsuta psuje zbiorcze pobranie obrazów).
+        sources = tuple(s for s in params.camera_sources if s not in params.blind_cameras)
         grid = GridSpec(float(origin_xy[0]), float(origin_xy[1]), params.half_extent, params.resolution)
         worker = CameraMappingWorker(
             image_client,
@@ -301,7 +304,7 @@ class ExplorationEngine:
             grid,
             self._latest_cells,
             CameraMappingConfig(
-                sources=tuple(params.camera_sources),
+                sources=sources,
                 period=params.camera_period,
                 min_depth=params.camera_min_depth,
                 max_depth=params.camera_max_depth,
@@ -311,7 +314,7 @@ class ExplorationEngine:
         )
         preview = None
         if params.camera_preview_hz > 0:
-            preview = CameraPreview(image_client, tuple(params.camera_sources), rate_hz=params.camera_preview_hz)
+            preview = CameraPreview(image_client, sources, rate_hz=params.camera_preview_hz)
         with self._lock:
             self._camera_worker = worker
             self._camera_preview = preview
@@ -451,6 +454,11 @@ class ExplorationEngine:
         unknown_mask_flat = odm.unknown_mask_flat
 
         bosdyn.client.util.setup_logging(params.verbose)
+        if params.blind_cameras:
+            LOGGER.warning(
+                "TRYB AWARYJNY — uszkodzone kamery: %s. Robot nie idzie w ich ślepy sektor.",
+                ", ".join(params.blind_cameras),
+            )
 
         robot = connect_robot(self._hostname, self._username, self._password)
 
@@ -840,6 +848,7 @@ class ExplorationEngine:
                         params.k_rot,
                         params.v_rot_max,
                     )
+                    vx, vy, v_rot = avoid_blind_sectors(vx, vy, v_rot, params.blind_cameras)
 
                     if not params.dry_run:
                         send_velocity_body(command_client, vx, vy, v_rot)

@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from config import get_settings
 from routers import camera, debug, diagnostics, exploration, object_model
 from services import debug_log
+from services.autonomous_exploration.degraded_mode import parse_blind_cameras
 from services.autonomous_exploration.manager import manager
 
 LOGGER = logging.getLogger("uvicorn.error")
@@ -28,6 +29,9 @@ async def lifespan(app: FastAPI):
         )
     else:
         LOGGER.info("Tryb REAL — Spot pod %s.", cfg.spot_hostname or "(brak SPOT_HOSTNAME)")
+    blind = parse_blind_cameras(cfg.blind_cameras)  # literówka w .env zatrzymuje start z czytelnym błędem
+    if blind:
+        LOGGER.warning("TRYB AWARYJNY włączony — uszkodzone kamery: %s (BLIND_CAMERAS).", ", ".join(blind))
     yield
     # Na zamknięciu serwera zatrzymaj eksplorację (stop robota + zwolnienie lease/estop).
     manager.stop()

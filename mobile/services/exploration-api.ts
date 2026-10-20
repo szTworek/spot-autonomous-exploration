@@ -30,6 +30,7 @@ async function parseResponse(response: Response): Promise<StatusMessage> {
     error: data.error ?? null,
     mode: data.mode === 'mock' || data.mode === 'real' ? data.mode : undefined,
     vision: data.vision === 'on' || data.vision === 'off' ? data.vision : undefined,
+    blind_cameras: Array.isArray(data.blind_cameras) ? data.blind_cameras : undefined,
   };
 }
 
