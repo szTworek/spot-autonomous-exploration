@@ -1,5 +1,5 @@
 import { API_BASE_URL } from '@/constants/api';
-import type { StatusMessage } from '@/types/exploration';
+import type { GoalStrategy, StatusMessage } from '@/types/exploration';
 
 async function fetchWithDiagnostics(url: string, init: RequestInit): Promise<Response> {
   console.log(`[exploration-api] ${init.method ?? 'GET'} ${url}`);
@@ -29,15 +29,18 @@ async function parseResponse(response: Response): Promise<StatusMessage> {
     iteration: Number(data.iteration ?? 0),
     error: data.error ?? null,
     mode: data.mode === 'mock' || data.mode === 'real' ? data.mode : undefined,
+    vision: data.vision === 'on' || data.vision === 'off' ? data.vision : undefined,
   };
 }
 
-export async function startExploration(): Promise<StatusMessage> {
+export async function startExploration(goalStrategy: GoalStrategy = 'frontier'): Promise<StatusMessage> {
   const response = await fetchWithDiagnostics(`${API_BASE_URL}/exploration/start`, {
     method: 'POST',
     headers: {
       Accept: 'application/json',
+      'Content-Type': 'application/json',
     },
+    body: JSON.stringify({ goal_strategy: goalStrategy }),
   });
   return parseResponse(response);
 }

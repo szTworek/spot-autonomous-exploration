@@ -24,6 +24,16 @@ export type RobotPose = {
 
 export type BackendMode = 'real' | 'mock';
 
+/** Strategia wyboru celu: frontier = eksploracja, belief = szukanie obiektu. */
+export type GoalStrategy = 'frontier' | 'belief';
+
+/** Stan szukania obiektu (tylko goal_strategy = belief). */
+export type SearchInfo = {
+  mode: 'EXPLORE' | 'VERIFY' | 'FOUND';
+  target: Point | null;
+  probability: number;
+};
+
 export type StatusMessage = {
   type: 'status';
   status: ExplorationStatus;
@@ -32,6 +42,8 @@ export type StatusMessage = {
   error: string | null;
   /** Tryb backendu: 'mock' = odtwarzanie nagrania, bez Spota. */
   mode?: BackendMode;
+  /** 'off' = backend nie liczy P(obiekt), więc obiekt nie zostanie wykryty. */
+  vision?: 'on' | 'off';
 };
 
 export type SnapshotMessage = {
@@ -49,6 +61,7 @@ export type SnapshotMessage = {
   path_inflation_cells: number;
   grid: GridPayload | null;
   message: string | null;
+  search?: SearchInfo | null;
 };
 
 export type StreamMessage = StatusMessage | SnapshotMessage;
