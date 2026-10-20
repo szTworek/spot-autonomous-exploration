@@ -44,6 +44,8 @@ export type StatusMessage = {
   mode?: BackendMode;
   /** 'off' = backend nie liczy P(obiekt), więc obiekt nie zostanie wykryty. */
   vision?: 'on' | 'off';
+  /** Tryb awaryjny (BLIND_CAMERAS): uszkodzone kamery, w których stronę robot nie idzie. */
+  blind_cameras?: string[];
 };
 
 export type SnapshotMessage = {

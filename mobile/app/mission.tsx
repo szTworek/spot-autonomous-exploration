@@ -213,6 +213,15 @@ export default function MissionScreen() {
         ) : null}
       </View>
 
+      {statusMessage.blind_cameras && statusMessage.blind_cameras.length > 0 ? (
+        <View style={styles.degradedBar}>
+          <Text style={styles.degradedText}>
+            TRYB AWARYJNY — uszkodzone kamery: {statusMessage.blind_cameras.join(', ')}. Robot nie
+            idzie w ich stronę, najpierw się obraca.
+          </Text>
+        </View>
+      ) : null}
+
       {statusMessage.error ? (
         <View style={styles.errorBar}>
           <Text style={styles.errorText}>{statusMessage.error}</Text>
@@ -287,6 +296,20 @@ const styles = StyleSheet.create({
   chipText: {
     fontSize: 13.5,
     fontWeight: '600',
+  },
+  degradedBar: {
+    backgroundColor: '#2a1f0b',
+    borderColor: UI.mock,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 10,
+    marginHorizontal: 16,
+    padding: 11,
+  },
+  degradedText: {
+    color: UI.mock,
+    fontSize: 12.5,
+    lineHeight: 18,
   },
   disabledButton: {
     opacity: 0.45,

@@ -16,6 +16,7 @@ from services.autonomous_exploration.manager import (
     manager,
 )
 from services.autonomous_exploration.cell_constants import UNKNOWN
+from services.autonomous_exploration.degraded_mode import parse_blind_cameras
 from services.autonomous_exploration.params import ExplorationParams
 from services.camera_mapping.projection import GridSpec
 from services.camera_mapping.render import (
@@ -38,6 +39,7 @@ def _status_payload() -> dict:
         **manager.get_status(),
         "mode": "mock" if settings.is_mock else "real",
         "vision": "on" if settings.vision else "off",
+        "blind_cameras": parse_blind_cameras(settings.blind_cameras),
     }
 
 
@@ -48,6 +50,10 @@ async def start_exploration(params: Optional[ExplorationParams] = None) -> dict:
     if not settings.vision:
         # Bez vision nie liczymy P(obiekt) — wątek kamer mapuje tylko kolory.
         effective = effective.model_copy(update={"object_probability": False})
+    blind = parse_blind_cameras(settings.blind_cameras)
+    if blind and not effective.blind_cameras:
+        # Tryb awaryjny włączony w .env (BLIND_CAMERAS) — obowiązuje każdą misję.
+        effective = effective.model_copy(update={"blind_cameras": blind})
     try:
         manager.start(
             params=effective,
