@@ -1,0 +1,8 @@
+{
+  "description": "Przebieg szukania obiektu w mocku (goal_strategy=belief). Faza obowiązuje od podanej klatki nagrania (1 = pierwsza). Format pola search jak w ExplorationEngine.",
+  "phases": [
+    {"from_frame": 1, "search": {"mode": "EXPLORE", "target": null, "probability": 0.0}, "message": null},
+    {"from_frame": 45, "search": {"mode": "VERIFY", "target": [3.2, -2.2], "probability": 0.58}, "message": "Weryfikacja podejrzanego obiektu."},
+    {"from_frame": 75, "search": {"mode": "FOUND", "target": [3.2, -2.2], "probability": 0.91}, "message": "Obiekt znaleziony: x=3.20 y=-2.20 (P=0.91)."}
+  ]
+}

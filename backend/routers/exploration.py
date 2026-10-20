@@ -56,8 +56,6 @@ async def start_exploration(params: Optional[ExplorationParams] = None) -> dict:
             password=settings.spot_password,
             estop_name=settings.estop_name,
             estop_timeout_sec=settings.estop_timeout_sec,
-            mock=settings.is_mock,
-            mock_loop=settings.mock_loop,
         )
     except ExplorationAlreadyRunningError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc

@@ -67,6 +67,14 @@ app.add_middleware(
 
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
 
+if settings.is_mock:
+    # Cały mock jest w folderze backend/mock — przed routerami, żeby jego endpointy miały pierwszeństwo.
+    try:
+        import mock
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("SPOT_MODE=mock, ale nie ma folderu backend/mock.") from exc
+    mock.install(app, manager)
+
 app.include_router(exploration.router)
 app.include_router(camera.router)
 app.include_router(object_model.router)
