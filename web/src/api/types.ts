@@ -1,0 +1,100 @@
+/** Wspólny kontrakt aplikacji z backendem. Implementacje: http.ts (prod) i mock.ts (mock). */
+
+export type MissionStatus = 'idle' | 'connecting' | 'running' | 'finished' | 'stopped' | 'error';
+
+export type SearchMode = 'EXPLORE' | 'VERIFY' | 'FOUND';
+
+/** Pole `search` z silnika (goal_strategy=belief): tryb i środek podejrzanego / znalezionego skupiska. */
+export type SearchInfo = {
+  mode: SearchMode;
+  target: [number, number] | null;
+  probability: number;
+};
+
+export type Point = [number, number];
+
+/** Klatka z /exploration/stream po zdekodowaniu siatki (wszystkie współrzędne w ramce odom, metry). */
+export type Snapshot = {
+  iteration: number;
+  status: MissionStatus;
+  resolution: number;
+  halfExtent: number;
+  originXY: Point;
+  rows: number;
+  cols: number;
+  /** UNKNOWN=0, FREE=1, OCCUPIED=2; wiersz = y, kolumna = x (jak cell_map w backendzie). */
+  cells: Uint8Array;
+  robot: { x: number; y: number; yaw: number } | null;
+  trajectory: Point[];
+  path: Point[];
+  goal: Point | null;
+  message: string | null;
+  search: SearchInfo | null;
+};
+
+export type StatusInfo = {
+  status: MissionStatus;
+  running: boolean;
+  iteration: number;
+  error: string | null;
+  message: string | null;
+  search: SearchInfo | null;
+  blindCameras: string[];
+};
+
+export type StreamEvent =
+  | { type: 'link'; connected: boolean }
+  | { type: 'status'; status: StatusInfo }
+  | { type: 'snapshot'; snapshot: Snapshot };
+
+export type ConnectionInfo = {
+  hostname: string;
+  username: string;
+  hasPassword: boolean;
+};
+
+export type ConnectionRequest = {
+  hostname: string;
+  username: string;
+  /** Puste = zostaw hasło, które backend już ma. */
+  password: string;
+};
+
+export type ReferenceImage = {
+  name: string;
+  imageUrl: string;
+  /** PNG maski (biały = obiekt) albo null, gdy maski jeszcze nie ma. */
+  maskUrl: string | null;
+};
+
+/** Punkt w pikselach oryginalnego zdjęcia: [x, y, 1 = obiekt / 0 = tło] (jak w API /object-model). */
+export type MaskPoint = [number, number, 0 | 1];
+
+export type CameraSource = 'frontleft' | 'frontright' | 'left' | 'right' | 'back';
+
+export interface Api {
+  readonly mode: 'mock' | 'prod';
+
+  getConnection(): Promise<ConnectionInfo>;
+  connect(request: ConnectionRequest): Promise<void>;
+
+  listReferences(): Promise<ReferenceImage[]>;
+  uploadReferences(files: File[]): Promise<void>;
+  deleteReference(name: string): Promise<void>;
+  /** Automatyczne maski dla zdjęć, które jeszcze ich nie mają (backend wymaga >= 2 zdjęć). */
+  proposeMasks(): Promise<void>;
+  /** Podgląd maski z kliknięć — zwraca URL obrazka maski, nic nie zapisuje. */
+  segment(name: string, points: MaskPoint[]): Promise<string>;
+  saveMask(name: string, points: MaskPoint[], empty: boolean): Promise<void>;
+  buildModel(): Promise<void>;
+
+  startMission(): Promise<void>;
+  stopMission(): Promise<void>;
+  subscribe(listener: (event: StreamEvent) => void): () => void;
+
+  /** Podgląd kamery na żywo (MJPEG) albo null, gdy go nie ma (mock). */
+  cameraUrl(source: CameraSource): string | null;
+
+  /** Zdjęcie znalezionego przedmiotu albo null (backend jeszcze go nie zapisuje). */
+  foundPhotoUrl(): Promise<string | null>;
+}

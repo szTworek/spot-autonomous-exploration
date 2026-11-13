@@ -1,0 +1,5 @@
+node_modules/
+dist-mock/
+dist-prod/
+.env.local
+tools/colab/colab_output.zip
