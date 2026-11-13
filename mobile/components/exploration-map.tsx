@@ -92,17 +92,18 @@ export const ExplorationMap = memo(function ExplorationMap({ snapshot }: Explora
 });
 
 const styles = StyleSheet.create({
+  // Mapa wypełnia dostępny obszar, a SVG sam dopasowuje się do niego z zachowaniem proporcji.
+  // Sztywny kwadrat (aspectRatio) na szerokim ekranie wychodził poza obszar i zasłaniał zakładki warstw.
   container: {
-    aspectRatio: 1,
-    backgroundColor: '#3f3f46',
     borderRadius: 8,
+    flex: 1,
     overflow: 'hidden',
     width: '100%',
   },
   placeholder: {
-    aspectRatio: 1,
     backgroundColor: '#3f3f46',
     borderRadius: 8,
+    flex: 1,
     width: '100%',
   },
 });

@@ -1,0 +1,32 @@
+{
+ "references": [
+  {
+   "file": "IMG_2544.jpeg",
+   "size": 4799206,
+   "mask": "masks/IMG_2544.png"
+  },
+  {
+   "file": "IMG_2545.jpeg",
+   "size": 3750689,
+   "mask": "masks/IMG_2545.png"
+  },
+  {
+   "file": "IMG_2546.jpeg",
+   "size": 4239401,
+   "mask": "masks/IMG_2546.png"
+  },
+  {
+   "file": "IMG_2547.jpeg",
+   "size": 4803716,
+   "mask": "masks/IMG_2547.png"
+  }
+ ],
+ "found": "found.jpg",
+ "found_source": "IMG_2549.jpeg",
+ "model": {
+  "images": 4,
+  "auc": 0.9990720037867229,
+  "p_object": 0.9484294056892395,
+  "p_background": 0.007172838319092989
+ }
+}

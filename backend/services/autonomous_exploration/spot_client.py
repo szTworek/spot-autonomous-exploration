@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import bosdyn.client
 import bosdyn.client.lease
-from bosdyn.client.estop import EstopClient, EstopEndpoint, EstopKeepAlive
+from bosdyn.client.estop import EstopClient, EstopEndpoint, EstopKeepAlive, MotorsOnError
 from bosdyn.client.robot_command import RobotCommandBuilder, RobotCommandClient, blocking_stand
 
 if TYPE_CHECKING:
@@ -41,7 +41,14 @@ def register_estop(
     """
     estop_client = robot.ensure_client(EstopClient.default_service_name)
     endpoint = EstopEndpoint(estop_client, name, timeout_sec)
-    endpoint.force_simple_setup()
+    try:
+        endpoint.force_simple_setup()
+    except MotorsOnError:
+        # Silniki są jeszcze włączone po poprzedniej sesji — konfiguracji E-Stopu nie wolno
+        # wtedy zmieniać, więc podłączamy się do już aktywnej (ma nasz endpoint z tej samej nazwy).
+        active_config = estop_client.get_config()
+        endpoint.register(active_config.unique_id)
+        LOGGER.info("E-Stop: silniki włączone — rejestracja w aktywnej konfiguracji.")
     keep_alive = EstopKeepAlive(endpoint)
     keep_alive.allow()
     LOGGER.info("E-Stop endpoint zarejestrowany (timeout=%.1fs).", timeout_sec)

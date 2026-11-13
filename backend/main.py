@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import get_settings
-from routers import camera, debug, diagnostics, exploration, object_model
+from routers import camera, connection, debug, diagnostics, exploration, object_model
 from services import debug_log
 from services.autonomous_exploration.degraded_mode import parse_blind_cameras
 from services.autonomous_exploration.manager import manager
@@ -84,6 +84,7 @@ app.include_router(camera.router)
 app.include_router(object_model.router)
 app.include_router(debug.router)
 app.include_router(diagnostics.router)
+app.include_router(connection.router)
 
 
 @app.get("/")

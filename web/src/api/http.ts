@@ -1,0 +1,206 @@
+/** Prawdziwy backend (FastAPI) przez proxy Vite pod /api. */
+
+import { decodeGrid } from '../lib/grid';
+import type {
+  Api,
+  CameraSource,
+  ConnectionInfo,
+  ConnectionRequest,
+  MaskPoint,
+  MissionStatus,
+  Point,
+  ReferenceImage,
+  SearchInfo,
+  Snapshot,
+  StatusInfo,
+  StreamEvent,
+} from './types';
+
+const BASE = '/api';
+
+async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(BASE + path, init);
+  } catch {
+    throw new Error('Brak połączenia z serwerem.');
+  }
+  if (!response.ok) {
+    let detail = `${response.status} ${response.statusText}`;
+    try {
+      const body = await response.json();
+      if (typeof body?.detail === 'string') detail = body.detail;
+    } catch {
+      // odpowiedź bez JSON-a
+    }
+    throw new Error(detail);
+  }
+  return response;
+}
+
+const postJson = (path: string, body: unknown) =>
+  request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+function parseSearch(value: unknown): SearchInfo | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as { mode?: string; target?: unknown; probability?: number };
+  if (v.mode !== 'EXPLORE' && v.mode !== 'VERIFY' && v.mode !== 'FOUND') return null;
+  const target = Array.isArray(v.target) && v.target.length === 2 ? (v.target as [number, number]) : null;
+  return { mode: v.mode, target, probability: Number(v.probability ?? 0) };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseStatus(data: any): StatusInfo {
+  return {
+    status: data.status as MissionStatus,
+    running: Boolean(data.running),
+    iteration: Number(data.iteration ?? 0),
+    error: data.error ?? null,
+    message: data.message ?? null,
+    search: parseSearch(data.search),
+    blindCameras: Array.isArray(data.blind_cameras) ? data.blind_cameras : [],
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseSnapshot(data: any): Snapshot | null {
+  if (!data.grid || !data.origin_xy) return null;
+  return {
+    iteration: Number(data.iteration),
+    status: data.status as MissionStatus,
+    resolution: Number(data.resolution),
+    halfExtent: Number(data.half_extent),
+    originXY: data.origin_xy as Point,
+    rows: Number(data.grid.rows),
+    cols: Number(data.grid.cols),
+    cells: decodeGrid(data.grid.data),
+    robot: data.robot ?? null,
+    trajectory: (data.trajectory ?? []) as Point[],
+    path: (data.path ?? []) as Point[],
+    goal: (data.goal ?? null) as Point | null,
+    message: data.message ?? null,
+    search: parseSearch(data.search),
+  };
+}
+
+const enc = encodeURIComponent;
+
+export class HttpApi implements Api {
+  readonly mode = 'prod' as const;
+
+  private listeners = new Set<(event: StreamEvent) => void>();
+  private socket: WebSocket | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private attempt = 0;
+
+  async getConnection(): Promise<ConnectionInfo> {
+    const data = await (await request('/connection')).json();
+    return { hostname: data.hostname ?? '', username: data.username ?? '', hasPassword: Boolean(data.has_password) };
+  }
+
+  async connect(req: ConnectionRequest): Promise<void> {
+    await postJson('/connection', req);
+  }
+
+  async listReferences(): Promise<ReferenceImage[]> {
+    const state = await (await request('/object-model/api/state')).json();
+    const stamp = Date.now();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (state.images as any[]).map((it) => ({
+      name: it.name,
+      imageUrl: `${BASE}/object-model/references/${enc(it.name)}`,
+      maskUrl: it.mask ? `${BASE}/object-model/masks/${enc(it.name)}?t=${stamp}` : null,
+    }));
+  }
+
+  async uploadReferences(files: File[]): Promise<void> {
+    for (const file of files) {
+      await request(`/object-model/api/upload?name=${enc(file.name || 'zdjecie.jpg')}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file,
+      });
+    }
+  }
+
+  async deleteReference(name: string): Promise<void> {
+    await request(`/object-model/api/images/${enc(name)}`, { method: 'DELETE' });
+  }
+
+  async proposeMasks(): Promise<void> {
+    await postJson('/object-model/api/propose', { redo: false });
+  }
+
+  async segment(name: string, points: MaskPoint[]): Promise<string> {
+    const blob = await (await postJson('/object-model/api/segment', { name, points })).blob();
+    return URL.createObjectURL(blob);
+  }
+
+  async saveMask(name: string, points: MaskPoint[], empty: boolean): Promise<void> {
+    await postJson('/object-model/api/save', { name, points, empty });
+  }
+
+  async buildModel(): Promise<void> {
+    await request('/object-model/api/build', { method: 'POST' });
+  }
+
+  async startMission(): Promise<void> {
+    await postJson('/exploration/start', { goal_strategy: 'belief' });
+  }
+
+  async stopMission(): Promise<void> {
+    await request('/exploration/stop', { method: 'POST' });
+  }
+
+  async foundPhotoUrl(): Promise<null> {
+    return null; // silnik nie zapisuje jeszcze klatki z chwili FOUND
+  }
+
+  cameraUrl(source: CameraSource): string {
+    return `${BASE}/exploration/camera/${source}/live.mjpg`;
+  }
+
+  subscribe(listener: (event: StreamEvent) => void): () => void {
+    this.listeners.add(listener);
+    if (this.socket === null) this.open();
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit(event: StreamEvent) {
+    this.listeners.forEach((listener) => listener(event));
+  }
+
+  private open() {
+    const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
+    const socket = new WebSocket(`${protocol}://${location.host}${BASE}/exploration/stream`);
+    this.socket = socket;
+    socket.onopen = () => {
+      this.attempt = 0;
+      this.emit({ type: 'link', connected: true });
+    };
+    socket.onmessage = (message) => {
+      let data;
+      try {
+        data = JSON.parse(message.data);
+      } catch {
+        return;
+      }
+      if (data.type === 'status') {
+        this.emit({ type: 'status', status: parseStatus(data) });
+      } else if (data.type === 'snapshot') {
+        const snapshot = parseSnapshot(data);
+        if (snapshot) this.emit({ type: 'snapshot', snapshot });
+      }
+    };
+    socket.onclose = () => {
+      this.socket = null;
+      this.emit({ type: 'link', connected: false });
+      const delay = Math.min(5000, 500 * 2 ** this.attempt);
+      this.attempt += 1;
+      if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = setTimeout(() => this.open(), delay);
+    };
+  }
+}

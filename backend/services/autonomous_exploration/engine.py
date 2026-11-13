@@ -68,6 +68,7 @@ from .spot_client import (
     register_estop,
     send_velocity_body,
     stop_robot,
+    velocity_feedback_status,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -850,8 +851,24 @@ class ExplorationEngine:
                     )
                     vx, vy, v_rot = avoid_blind_sectors(vx, vy, v_rot, params.blind_cameras)
 
+                    cmd_id = None
                     if not params.dry_run:
-                        send_velocity_body(command_client, vx, vy, v_rot)
+                        cmd_id = send_velocity_body(command_client, vx, vy, v_rot)
+
+                    # Diagnostyka (~1x/s): co wysyłamy i co robot robi z komendą.
+                    if iteration % 4 == 0:
+                        fb_status = "-"
+                        if cmd_id is not None:
+                            try:
+                                fb_status = velocity_feedback_status(command_client, cmd_id)
+                            except Exception as exc:  # noqa: BLE001
+                                fb_status = f"feedback error: {exc!r}"
+                        LOGGER.info(
+                            "[iter %d] pos=(%.2f, %.2f) yaw=%.2f subgoal=(%.2f, %.2f) "
+                            "cmd vx=%.2f vy=%.2f vrot=%.2f feedback=%s",
+                            iteration, body_xy[0], body_xy[1], yaw, sub[0], sub[1],
+                            vx, vy, v_rot, fb_status,
+                        )
 
                     self._publish(
                         self._build_snapshot(
