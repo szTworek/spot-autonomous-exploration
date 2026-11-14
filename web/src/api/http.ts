@@ -65,6 +65,7 @@ function parseStatus(data: any): StatusInfo {
     message: data.message ?? null,
     search: parseSearch(data.search),
     blindCameras: Array.isArray(data.blind_cameras) ? data.blind_cameras : [],
+    visionAvailable: data.vision === 'on',
   };
 }
 
@@ -97,6 +98,7 @@ function parseManual(data: any): ManualState {
     error: data.error ?? null,
     velocity: data.velocity ?? null,
     limits: data.limits ?? null,
+    search: Boolean(data.search),
   };
 }
 
@@ -224,8 +226,8 @@ export class HttpApi implements Api {
     await request('/exploration/stop', { method: 'POST' });
   }
 
-  async startManual(): Promise<void> {
-    await postJson('/manual/start', {});
+  async startManual({ search }: { search: boolean }): Promise<void> {
+    await postJson('/manual/start', { search });
   }
 
   async stopManual(): Promise<void> {
@@ -240,15 +242,27 @@ export class HttpApi implements Api {
     const data = await (await request('/exploration/capture')).json();
     const cameras: string[] = Array.isArray(data.cameras) ? data.cameras : [];
     const stamp = encodeURIComponent(String(data.taken_at ?? Date.now()));
+    const withProbability: string[] = Array.isArray(data.probability_cameras) ? data.probability_cameras : [];
     const images = {} as Record<CameraSource, string | null>;
+    const probabilityImages = {} as Record<CameraSource, string | null>;
     for (const source of ['frontleft', 'frontright', 'left', 'right', 'back'] as CameraSource[]) {
-      images[source] = cameras.includes(source) ? `${BASE}/exploration/capture/${source}.jpg?t=${stamp}` : null;
+      const url = `${BASE}/exploration/capture/${source}.jpg?t=${stamp}`;
+      images[source] = cameras.includes(source) ? url : null;
+      probabilityImages[source] = withProbability.includes(source) ? `${url}&layer=probability` : null;
     }
-    return { found: Boolean(data.found), objectCamera: data.object_camera ?? null, images, upright: false };
+    return { found: Boolean(data.found), objectCamera: data.object_camera ?? null, images, probabilityImages, upright: false };
   }
 
   cameraUrl(source: CameraSource): string {
     return `${BASE}/exploration/camera/${source}/live.mjpg`;
+  }
+
+  cameraProbabilityUrl(source: CameraSource): string {
+    return `${BASE}/exploration/camera/${source}/overlay.png?mode=probability`;
+  }
+
+  probabilityMapUrl(): string {
+    return `${BASE}/exploration/map.png?layer=probability`;
   }
 
   subscribe(listener: (event: StreamEvent) => void): () => void {

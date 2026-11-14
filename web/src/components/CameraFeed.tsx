@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { api } from '../api';
+import { usePolledImage } from './LiveImage';
 import type { CameraSource } from '../api/types';
 
 /** Obrót obrazu do pionu (jak ROTATION_ANGLE w przykładach Spot SDK: przednie kamery są zamontowane
@@ -84,7 +85,9 @@ export function CameraFeed({
   );
 }
 
-/** Kamera powiększona w oknie dialogowym (zamykanie: tło, ✕, Esc). */
+/** Kamera powiększona w oknie dialogowym (zamykanie: tło, ✕, Esc).
+ *  probabilityUrl (misja z wykrywaniem): przełącznik na ostatnie zdjęcie z mapą cieplną P(obiekt),
+ *  odświeżane co sekundę; null = mock (placeholder). probabilitySrc: gotowy obraz P(obiekt) (zrzut). */
 export function CameraDialog({
   source,
   label,
@@ -92,6 +95,9 @@ export function CameraDialog({
   blind = false,
   src,
   upright,
+  probabilityUrl,
+  probabilitySrc,
+  initialLayer = 'photo',
   onClose,
 }: {
   source: CameraSource;
@@ -100,8 +106,16 @@ export function CameraDialog({
   blind?: boolean;
   src?: string | null;
   upright?: boolean;
+  probabilityUrl?: string | null;
+  probabilitySrc?: string | null;
+  initialLayer?: 'photo' | 'prob';
   onClose: () => void;
 }) {
+  const hasProbability = probabilityUrl !== undefined || probabilitySrc !== undefined;
+  const [layer, setLayer] = useState<'photo' | 'prob'>(hasProbability ? initialLayer : 'photo');
+  const polled = usePolledImage(layer === 'prob' && probabilityUrl ? probabilityUrl : null, 1000);
+  const probability = probabilitySrc !== undefined ? probabilitySrc : polled;
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -119,8 +133,30 @@ export function CameraDialog({
             ✕
           </button>
         </header>
+        {hasProbability ? (
+          <div className="seg cam-dialog-seg">
+            <button type="button" className={layer === 'photo' ? 'on' : ''} onClick={() => setLayer('photo')}>
+              Obraz
+            </button>
+            <button type="button" className={layer === 'prob' ? 'on' : ''} onClick={() => setLayer('prob')}>
+              P(obiekt)
+            </button>
+          </div>
+        ) : null}
         <div className="cam-dialog-view">
-          <CameraFeed source={source} label={label} active={active} blind={blind} src={src} upright={upright} main />
+          {layer === 'prob' ? (
+            <CameraFeed
+              key="prob"
+              source={source}
+              label={probabilitySrc !== undefined ? `${label} · P(obiekt)` : `${label} · P(obiekt) — czekam na dane`}
+              active
+              src={probability}
+              upright={upright}
+              main
+            />
+          ) : (
+            <CameraFeed key="photo" source={source} label={label} active={active} blind={blind} src={src} upright={upright} main />
+          )}
         </div>
       </div>
     </div>,

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import type { CameraSource, MissionCapture, Snapshot } from '../api/types';
 import { CameraDialog, CameraFeed } from '../components/CameraFeed';
+import { LiveImage } from '../components/LiveImage';
 import { MapCanvas } from '../components/MapCanvas';
 import { CAMERAS, Spinner } from '../components/ui';
 import { formatDuration, formatMeters, polylineLength } from '../lib/grid';
@@ -14,6 +15,8 @@ type Props = {
   snapshot: Snapshot | null;
   durationMs: number;
   error: string | null;
+  /** Misja liczyła P(obiekt) (VISION=on): zakładki z prawdopodobieństwem na mapie i zdjęciach. */
+  vision: boolean;
   /** Ta sama misja jeszcze raz (ten sam model przedmiotu). */
   onRetry: () => Promise<void>;
   /** Nowa eksploracja: zdjęcia przedmiotu od nowa. */
@@ -30,9 +33,11 @@ const TITLES: Record<Outcome, string> = {
 
 const label = (source: CameraSource) => CAMERAS.find((c) => c.source === source)!.label;
 
-export function Result({ outcome, snapshot, durationMs, error, onRetry, onNewExploration, onHome }: Props) {
+export function Result({ outcome, snapshot, durationMs, error, vision, onRetry, onNewExploration, onHome }: Props) {
   const [capture, setCapture] = useState<MissionCapture | null>(null);
   const [zoomed, setZoomed] = useState<CameraSource | null>(null);
+  const [mapTab, setMapTab] = useState<'map' | 'prob'>('map');
+  const [layer, setLayer] = useState<'photo' | 'prob'>('photo');
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
 
@@ -60,7 +65,10 @@ export function Result({ outcome, snapshot, durationMs, error, onRetry, onNewExp
   // Zdjęcie przedmiotu na górze (duże), pozostałe kamery pod nim.
   const objectCamera = found ? (capture?.objectCamera ?? null) : null;
   const others = CAMERAS.filter((c) => c.source !== objectCamera);
-  const image = (source: CameraSource) => (capture ? capture.images[source] : null);
+  const photo = (source: CameraSource) => (capture ? capture.images[source] : null);
+  const probability = (source: CameraSource) => (capture ? capture.probabilityImages[source] : null);
+  const image = (source: CameraSource) => (layer === 'prob' ? probability(source) : photo(source));
+  const pl = layer === 'prob' ? ' · P(obiekt)' : '';
 
   return (
     <div className="screen result">
@@ -69,7 +77,19 @@ export function Result({ outcome, snapshot, durationMs, error, onRetry, onNewExp
       </header>
       <div className="result-main">
         <div className="result-view">
-          {snapshot ? (
+          {vision ? (
+            <div className="seg">
+              <button type="button" className={mapTab === 'map' ? 'on' : ''} onClick={() => setMapTab('map')}>
+                Mapa
+              </button>
+              <button type="button" className={mapTab === 'prob' ? 'on' : ''} onClick={() => setMapTab('prob')}>
+                Prawdopodobieństwo
+              </button>
+            </div>
+          ) : null}
+          {vision && mapTab === 'prob' ? (
+            <LiveImage url={api.probabilityMapUrl()} label="P(obiekt)" intervalMs={0} className="map map-img" alt="Mapa P(obiekt)" />
+          ) : snapshot ? (
             <div className="map">
               <MapCanvas snapshot={snapshot} variant="result" />
             </div>
@@ -87,18 +107,30 @@ export function Result({ outcome, snapshot, durationMs, error, onRetry, onNewExp
             </div>
           ) : (
             <div className="outcome outcome-none">
-              <span className="tick">–</span>Nie znaleziono przedmiotu
+              <span className="tick">–</span>
+              {vision ? 'Nie znaleziono przedmiotu' : 'Eksploracja bez wykrywania obiektu'}
             </div>
           )}
           {outcome === 'error' && error ? <p className="errmsg">{error}</p> : null}
 
           <section className="section capture">
             <span className="label">{found ? 'Zdjęcie przedmiotu i widok z kamer' : 'Kamery w chwili zakończenia'}</span>
+            {vision ? (
+              <div className="seg">
+                <button type="button" className={layer === 'photo' ? 'on' : ''} onClick={() => setLayer('photo')}>
+                  Zdjęcia
+                </button>
+                <button type="button" className={layer === 'prob' ? 'on' : ''} onClick={() => setLayer('prob')}>
+                  P(obiekt)
+                </button>
+              </div>
+            ) : null}
             {objectCamera ? (
               <div className="capture-main">
                 <CameraFeed
+                  key={`${objectCamera}-${layer}`}
                   source={objectCamera}
-                  label={`${label(objectCamera)} · przedmiot`}
+                  label={`${label(objectCamera)} · przedmiot${pl}`}
                   active
                   src={image(objectCamera)}
                   upright={capture?.upright}
@@ -115,7 +147,7 @@ export function Result({ outcome, snapshot, durationMs, error, onRetry, onNewExp
             <div className={`feeds ${objectCamera ? 'feeds-4' : 'feeds-5'}`}>
               {others.map((c) => (
                 <CameraFeed
-                  key={c.source}
+                  key={`${c.source}-${layer}`}
                   source={c.source}
                   label={c.label}
                   active
@@ -166,7 +198,9 @@ export function Result({ outcome, snapshot, durationMs, error, onRetry, onNewExp
         <CameraDialog
           source={zoomed}
           label={zoomed === objectCamera ? `${label(zoomed)} · przedmiot` : label(zoomed)}
-          src={image(zoomed)}
+          src={photo(zoomed)}
+          probabilitySrc={vision ? probability(zoomed) : undefined}
+          initialLayer={layer}
           upright={capture?.upright}
           onClose={() => setZoomed(null)}
         />

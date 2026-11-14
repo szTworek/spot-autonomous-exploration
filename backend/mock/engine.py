@@ -27,6 +27,7 @@ from services.autonomous_exploration.engine import (
 )
 from services.autonomous_exploration.params import ExplorationParams
 from services.autonomous_exploration.snapshot import MapSnapshot
+from services.manual_control.session import ManualCommand, ManualParams
 
 LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +58,8 @@ class MockExplorationEngine:
         self._iteration = 0
         self._error: Optional[str] = None
         self._latest: Optional[MapSnapshot] = None
+        # Tryb manualny z szukaniem: komendy są przyjmowane, ale nagranie i tak jedzie samo.
+        self.manual_command = ManualCommand(ManualParams()) if params.control == "manual" else None
 
     # --- API stanu (thread-safe), identyczne jak w ExplorationEngine ---
 

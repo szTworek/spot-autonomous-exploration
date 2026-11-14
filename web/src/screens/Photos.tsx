@@ -6,14 +6,18 @@ import { Bar, MaskedImage, Spinner } from '../components/ui';
 
 type Busy = 'upload' | 'propose' | 'prepare' | null;
 
+/** Zdjęcia przedmiotu -> maski -> model. Potem misja (`onReady` ją startuje) albo tryb manualny z szukaniem. */
 export function Photos({
+  startLabel = 'Szukaj obiektu',
   onBack,
   onEdit,
-  onStarted,
+  onReady,
 }: {
+  startLabel?: string;
   onBack: () => void;
   onEdit: (ref: ReferenceImage) => void;
-  onStarted: () => void;
+  /** Model przedmiotu zbudowany — dalszy krok (błąd wraca na ten ekran). */
+  onReady: () => Promise<void>;
 }) {
   const [refs, setRefs] = useState<ReferenceImage[]>([]);
   const [busy, setBusy] = useState<Busy>(null);
@@ -75,8 +79,7 @@ export function Photos({
     setBusy('prepare');
     try {
       await api.buildModel();
-      await api.startMission();
-      onStarted();
+      await onReady();
     } catch (e) {
       setError((e as Error).message);
       setBusy(null);
@@ -131,7 +134,7 @@ export function Photos({
       <footer className="foot">
         <button type="button" className="btn btn-primary" disabled={locked || withMask < 2} onClick={search}>
           {busy === 'prepare' ? <Spinner /> : null}
-          {busy === 'prepare' ? 'Przygotowanie modelu' : 'Szukaj obiektu'}
+          {busy === 'prepare' ? 'Przygotowanie modelu' : startLabel}
         </button>
       </footer>
     </div>

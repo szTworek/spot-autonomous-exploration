@@ -1339,3 +1339,105 @@ button.feed-main {
     aspect-ratio: 1;
   }
 }
+
+/* ---------- prawdopodobieństwo (VISION=on) ---------- */
+.live-img {
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
+.live-img img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.side-view {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.side-view .prob {
+  aspect-ratio: 16 / 10;
+}
+
+.side-view:hover > * {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.side-view .map {
+  min-height: 0;
+}
+
+.cam-dialog-seg {
+  margin: 0 10px 8px;
+  max-width: 280px;
+}
+
+
+/* ---------- tryb manualny z szukaniem przedmiotu ---------- */
+.manual-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.view-seg {
+  max-width: 280px;
+}
+
+.manual-stage {
+  position: relative;
+  flex: 1;
+  min-height: 210px;
+}
+
+.stage-fill {
+  position: absolute;
+  inset: 0;
+}
+
+.map.stage-fill {
+  min-height: 0;
+}
+
+.map-tile {
+  background: var(--unknown);
+}
+
+.map-tile .feed-cap {
+  color: var(--ink);
+  text-shadow: 0 1px 1px rgba(255, 255, 255, 0.8);
+}
+
+.status-found {
+  background: var(--found-soft);
+  color: var(--found);
+}
+
+.banner-found {
+  background: var(--found-soft);
+  color: var(--found);
+}
+
+.sheet-text {
+  margin: -4px 0 4px;
+  color: var(--muted);
+  font-size: 14.5px;
+}
+
+@media (min-width: 900px) {
+  .manual-side .feeds-5 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}

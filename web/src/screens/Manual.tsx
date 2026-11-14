@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
-import type { CameraSource, ManualLink, ManualState, Velocity } from '../api/types';
+import type { CameraSource, ManualLink, ManualState, SearchInfo, Snapshot, Velocity } from '../api/types';
 import { CameraFeed } from '../components/CameraFeed';
 import { Joystick, type Stick } from '../components/Joystick';
+import { LiveImage, usePolledImage } from '../components/LiveImage';
+import { MapCanvas } from '../components/MapCanvas';
 import { CAMERAS, ConfirmSheet, Spinner } from '../components/ui';
 
 const SEND_MS = 100; // ~10 komend/s; backend zatrzymuje robota po 0,5 s ciszy
@@ -39,7 +41,16 @@ const KEY_HINTS: { code: string; key: string; hint: string }[] = [
 const ZERO: Velocity = { vx: 0, vy: 0, rot: 0 };
 const isZero = (v: Velocity) => v.vx === 0 && v.vy === 0 && v.rot === 0;
 
-const IDLE: ManualState = { status: 'idle', running: false, error: null, velocity: null, limits: null };
+const IDLE: ManualState = { status: 'idle', running: false, error: null, velocity: null, limits: null, search: false };
+
+/** Główny widok: kamera albo mapa (tylko z szukaniem przedmiotu). */
+type View = CameraSource | 'map';
+
+function searchChip(search: SearchInfo | null | undefined): { label: string; tone: string } {
+  if (search?.mode === 'FOUND') return { label: 'Znaleziono przedmiot', tone: 'found' };
+  if (search?.mode === 'VERIFY') return { label: `Podejrzany obiekt · P=${search.probability.toFixed(2)}`, tone: 'verify' };
+  return { label: 'Szukanie przedmiotu', tone: 'wait' };
+}
 
 function phase(state: ManualState, starting: boolean): { label: string; tone: string } {
   if (state.status === 'error') return { label: 'Błąd', tone: 'err' };
@@ -50,12 +61,15 @@ function phase(state: ManualState, starting: boolean): { label: string; tone: st
 
 const fmt = (v: number) => (Math.abs(v) < 0.005 ? '0.00' : v.toFixed(2));
 
-export function Manual({ onExit }: { onExit: () => void }) {
+/** search: sterowanie z szukaniem przedmiotu — mapa z zaznaczonym obiektem i P(obiekt) na mapie i zdjęciach. */
+export function Manual({ search, onExit }: { search: boolean; onExit: () => void }) {
   const [state, setState] = useState<ManualState>(IDLE);
   const [linkUp, setLinkUp] = useState(true);
   const [starting, setStarting] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [main, setMain] = useState<CameraSource>('frontleft');
+  const [main, setMain] = useState<View>('frontleft');
+  const [layer, setLayer] = useState<'photo' | 'prob'>('photo');
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [speed, setSpeed] = useState(0);
   const [pressed, setPressed] = useState<Set<string>>(new Set());
   const [confirm, setConfirm] = useState(false);
@@ -80,12 +94,14 @@ export function Manual({ onExit }: { onExit: () => void }) {
       else setState(event.state);
     });
     api
-      .startManual()
+      .startManual({ search })
       .catch((e: Error) => setError(e.message))
       .finally(() => setStarting(false));
     // Niesprawne kamery z backendu (BLIND_CAMERAS) — te same, co w misji.
+    // Z szukaniem: mapa i wykrycie obiektu przychodzą strumieniem misji (/exploration/stream).
     const off = api.subscribe((event) => {
       if (event.type === 'status') setBlind(event.status.blindCameras);
+      else if (event.type === 'snapshot' && search) setSnapshot(event.snapshot);
     });
     return () => {
       off();
@@ -169,8 +185,13 @@ export function Manual({ onExit }: { onExit: () => void }) {
 
   const { label, tone } = phase(state, starting);
   const vel = state.velocity ?? ZERO;
-  const mainCam = CAMERAS.find((c) => c.source === main)!;
+  const camLabel = (source: CameraSource) => CAMERAS.find((c) => c.source === source)!.label;
   const failed = state.status === 'error' || (error !== null && !state.running);
+  const prob = search && layer === 'prob';
+  // Nakładka P(obiekt) tylko na główny widok (ostatnie zdjęcie kamery z mapą cieplną, co sekundę).
+  const probPhoto = usePolledImage(prob && main !== 'map' && state.running ? api.cameraProbabilityUrl(main) : null, 1000);
+  const chip = searchChip(snapshot?.search);
+  const found = snapshot?.search?.mode === 'FOUND';
 
   return (
     <div className="screen manual">
@@ -179,6 +200,7 @@ export function Manual({ onExit }: { onExit: () => void }) {
           <span className="pulse" />
           {label}
         </span>
+        {search && state.status === 'running' ? <span className={`status status-${chip.tone}`}>{chip.label}</span> : null}
         <span className="spacer" />
         <div className="tele" aria-label="Prędkość robota">
           <span>
@@ -198,23 +220,63 @@ export function Manual({ onExit }: { onExit: () => void }) {
 
       {!linkUp ? <div className="banner banner-err">Brak połączenia z serwerem — robot stoi</div> : null}
       {failed ? <div className="banner banner-err">{state.error ?? error}</div> : null}
+      {found ? <div className="banner banner-found">Znaleziono przedmiot — zaznaczony na mapie</div> : null}
 
       <div className="manual-main">
         <div className="manual-view">
-          <CameraFeed
-            key={`main-${main}`}
-            source={main}
-            label={mainCam.label}
-            active={state.running}
-            blind={blind.includes(main)}
-            main
-          />
+          {search ? (
+            <div className="seg view-seg">
+              <button type="button" className={layer === 'photo' ? 'on' : ''} onClick={() => setLayer('photo')}>
+                {main === 'map' ? 'Mapa' : 'Obraz'}
+              </button>
+              <button type="button" className={layer === 'prob' ? 'on' : ''} onClick={() => setLayer('prob')}>
+                P(obiekt)
+              </button>
+            </div>
+          ) : null}
+          <div className="manual-stage">
+            {main === 'map' ? (
+              prob ? (
+                <LiveImage url={api.probabilityMapUrl()} label="P(obiekt) — czekam na dane z kamer" className="stage-fill map-img" />
+              ) : (
+                <div className="map stage-fill">
+                  <MapCanvas snapshot={snapshot} variant="live" />
+                </div>
+              )
+            ) : prob ? (
+              <CameraFeed
+                key={`prob-${main}`}
+                source={main}
+                label={probPhoto ? `${camLabel(main)} · P(obiekt)` : `${camLabel(main)} · P(obiekt) — czekam na dane`}
+                active
+                src={probPhoto}
+                main
+              />
+            ) : (
+              <CameraFeed
+                key={`main-${main}`}
+                source={main}
+                label={camLabel(main)}
+                active={state.running}
+                blind={blind.includes(main)}
+                main
+              />
+            )}
+          </div>
         </div>
 
         <aside className="manual-side">
           <section className="section">
-            <span className="label">Kamery · kliknij, by powiększyć</span>
-            <div className="feeds">
+            <span className="label">{search ? 'Kamery i mapa · kliknij, by powiększyć' : 'Kamery · kliknij, by powiększyć'}</span>
+            <div className={`feeds ${search ? 'feeds-5' : ''}`}>
+              {search && main !== 'map' ? (
+                <button type="button" className="feed feed-thumb map-tile" onClick={() => setMain('map')} aria-label="Pokaż mapę na dużym ekranie">
+                  <div className="map stage-fill">
+                    <MapCanvas snapshot={snapshot} variant="live" />
+                  </div>
+                  <span className="feed-cap">Mapa</span>
+                </button>
+              ) : null}
               {CAMERAS.filter((c) => c.source !== main).map((c) => (
                 <CameraFeed
                   key={c.source}
