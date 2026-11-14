@@ -280,13 +280,87 @@
   padding: 10px;
 }
 
-.cright {
+.ccol {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ccol > .cstats,
+.ccol > .cacts,
+.ccol > .cerr {
+  flex: none;
+}
+
+/* Strefa: tylko mapy albo tylko kamery — biały panel z nagłówkiem, żeby było widać, co jest czym. */
+.czone {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.czone-h {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 4px;
+  min-width: 0;
+}
+
+.czone-h b {
+  font: 600 12px var(--f-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.czone-maps .czone-h b {
+  color: var(--accent);
+}
+
+.czone-h span {
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.czone-h kbd {
+  margin-left: auto;
+  font: 500 11px var(--f-mono);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 5px;
+  white-space: nowrap;
+}
+
+.czone-body {
+  flex: 1;
   min-height: 0;
   display: grid;
-  gap: 10px;
-  grid-template-areas: var(--areas);
-  grid-template-rows: var(--rows);
-  grid-template-columns: var(--cols);
+}
+
+/* Kamery: duży widok na całą szerokość, pod nim rząd mniejszych (--n kolumn). */
+.ccams {
+  min-height: 0;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  grid-template-rows: 2fr 1fr;
+}
+
+.ccams > :first-child {
+  grid-column: 1 / -1;
 }
 
 /* ---------- kafelki ---------- */
@@ -738,17 +812,21 @@ button.cv:hover {
   font-weight: 500;
 }
 
-/* ---------- węższe ekrany: duży widok na górze, kafelki pod nim ---------- */
+/* ---------- węższe ekrany: strefy jedna pod drugą ---------- */
 @media (max-width: 1099px) {
   .cbody {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(300px, 55vh) auto;
+    grid-template-columns: 1fr !important;
     overflow-y: auto;
   }
 
-  .cright {
-    grid-template-rows: none;
-    grid-auto-rows: minmax(170px, auto);
+  .czone {
+    flex: none !important;
+    min-height: 62vh;
+  }
+
+  .cpanel {
+    flex: none !important;
+    min-height: 220px;
   }
 
   .cbar-end {
@@ -769,13 +847,10 @@ button.cv:hover {
 }
 
 @media (max-width: 560px) {
-  .cright {
-    grid-template-areas: none !important;
+  .ccams {
     grid-template-columns: 1fr;
-  }
-
-  .cright > * {
-    grid-area: auto !important;
+    grid-template-rows: none;
+    grid-auto-rows: minmax(180px, 1fr);
   }
 
   .ctele {

@@ -4,17 +4,21 @@ import { api } from '../api';
 import type { CameraSource, MissionCapture, Snapshot } from '../api/types';
 import { CameraDialog } from '../components/CameraFeed';
 import {
+  CamGrid,
   Chip,
+  Column,
   ConsoleBar,
-  ConsoleBody,
+  LayerSwitch,
+  MapSwitch,
   MapView,
   ProbMapView,
   RobotState,
-  Segmented,
   StillCam,
+  SplitBody,
   Tele,
   VIEW_CAMERAS,
   ViewTile,
+  Zone,
   exploredArea,
   useBlockSpaceOnButtons,
   type CamView,
@@ -102,16 +106,7 @@ export function Result({ kind, outcome, snapshot, durationMs, error, vision, act
   const still = (source: CameraSource) => (
     <StillCam key={`${source}-${layer}`} source={source} label={label(source)} src={image(source)} stamp={stamp} />
   );
-  const layerTools = vision ? (
-    <Segmented
-      value={layer}
-      options={[
-        { value: 'photo', label: 'Zdjęcia' },
-        { value: 'prob', label: 'Prawdopodobieństwo' },
-      ]}
-      onChange={setLayer}
-    />
-  ) : null;
+  const layerTools = vision ? <LayerSwitch value={layer} onChange={setLayer} photoLabel="Zdjęcia" /> : null;
 
   const objectCamera = found ? (capture?.objectCamera ?? null) : null;
   const stats: [string, string][] = [
@@ -150,90 +145,78 @@ export function Result({ kind, outcome, snapshot, durationMs, error, vision, act
     </div>
   );
 
-  const mainTile = (
-    <ViewTile
-      view={mapView}
-      main
-      tools={
-        vision ? (
-          <Segmented
-            value={mapView}
-            options={[
-              { value: 'map', label: 'Mapa' },
-              { value: 'prob', label: 'Prawdopodobieństwo' },
-            ]}
-            onChange={setMapView}
-          />
-        ) : null
-      }
-    >
-      {mapView === 'map' ? <MapView snapshot={snapshot} variant="result" legend /> : <ProbMapView intervalMs={0} />}
-    </ViewTile>
+  // Lewa połowa: strefa map (przełącznik mapa / prawdopodobieństwo). Prawa: strefa kamer ze zdjęciami
+  // z końca sesji, pod nią liczby i przyciski.
+  const mapsZone = (
+    <Zone kind="maps" title="Mapy" hint={found ? 'miejsce przedmiotu i trasa' : 'trasa i zbadany obszar'}>
+      <ViewTile view={mapView} main tools={vision ? <MapSwitch value={mapView} onChange={setMapView} /> : null}>
+        {mapView === 'map' ? <MapView snapshot={snapshot} variant="result" legend /> : <ProbMapView intervalMs={0} />}
+      </ViewTile>
+    </Zone>
   );
 
-  let body;
+  let cams;
   if (found) {
     // Duże zdjęcie przedmiotu, pod nim pozostałe kamery z tej samej chwili.
-    const others = CAMERAS.filter((c) => c.source !== objectCamera);
-    body = (
-      <ConsoleBody
-        main={mainTile}
-        cols="repeat(4, 1fr)"
-        areas={'"photo photo photo photo" "c0 c1 c2 c3" "stats stats stats stats" "actions actions actions actions"'}
-        rows="1.75fr 0.8fr auto auto"
-      >
-        <ViewTile
-          view={objectCamera ? CAM_VIEW[objectCamera] : 'front'}
-          area="photo"
-          main
-          tone="found"
-          caption={objectCamera ? `${label(objectCamera)} · przedmiot` : 'Zdjęcie przedmiotu'}
-          tools={layerTools}
-          overlay={
-            snapshot?.search ? <span className="cv-ptag ok">P {snapshot.search.probability.toFixed(2)}</span> : null
-          }
-        >
-          {objectCamera ? (
-            <button type="button" className="cv-zoom" onClick={() => setZoomed(objectCamera)} aria-label="Powiększ zdjęcie przedmiotu">
-              {still(objectCamera)}
-            </button>
-          ) : (
-            <StillCam source="frontleft" label="zdjęcie przedmiotu — brak zrzutu" src={null} />
-          )}
-        </ViewTile>
-        {others.slice(0, 4).map((c, i) => (
-          <ViewTile key={c.source} view={CAM_VIEW[c.source]} area={`c${i}`} caption={c.label} onSelect={() => setZoomed(c.source)}>
+    const others = CAMERAS.filter((c) => c.source !== objectCamera).slice(0, 4);
+    cams = (
+      <CamGrid
+        big={
+          <ViewTile
+            view={objectCamera ? CAM_VIEW[objectCamera] : 'front'}
+            main
+            tone="found"
+            caption={objectCamera ? `${label(objectCamera)} · przedmiot` : 'Zdjęcie przedmiotu'}
+            tools={layerTools}
+            overlay={snapshot?.search ? <span className="cv-ptag ok">P {snapshot.search.probability.toFixed(2)}</span> : null}
+          >
+            {objectCamera ? (
+              <button type="button" className="cv-zoom" onClick={() => setZoomed(objectCamera)} aria-label="Powiększ zdjęcie przedmiotu">
+                {still(objectCamera)}
+              </button>
+            ) : (
+              <StillCam source="frontleft" label="zdjęcie przedmiotu — brak zrzutu" src={null} />
+            )}
+          </ViewTile>
+        }
+        small={others.map((c) => (
+          <ViewTile key={c.source} view={CAM_VIEW[c.source]} caption={c.label} onSelect={() => setZoomed(c.source)}>
             {still(c.source)}
           </ViewTile>
         ))}
-        {statsRow}
-        {actionsRow}
-      </ConsoleBody>
+      />
     );
   } else {
-    // Kamery w chwili zakończenia, w tych samych miejscach co w trakcie sesji.
-    const other: 'map' | 'prob' = mapView === 'map' ? 'prob' : 'map';
-    const areas = vision
-      ? '"s0 s0" "s1 s2" "s3 s4" "stats stats" "actions actions"'
-      : '"s0 s0" "s1 s2" "s3 s3" "stats stats" "actions actions"';
-    const cams: CamView[] = ['front', 'left', 'right', 'back'];
-    body = (
-      <ConsoleBody main={mainTile} areas={areas} rows="1fr 0.85fr 0.85fr auto auto">
-        {cams.map((view, i) => (
-          <ViewTile key={view} view={view} area={`s${i}`} tools={i === 0 ? layerTools : null} onSelect={i === 0 ? undefined : () => setZoomed(VIEW_CAMERAS[view][0])}>
+    // Kamery w chwili zakończenia, w tym samym układzie co w trakcie sesji.
+    const smallViews: CamView[] = ['left', 'back', 'right'];
+    cams = (
+      <CamGrid
+        big={
+          <ViewTile view="front" main tools={layerTools}>
+            {VIEW_CAMERAS.front.map(still)}
+          </ViewTile>
+        }
+        small={smallViews.map((view) => (
+          <ViewTile key={view} view={view} onSelect={() => setZoomed(VIEW_CAMERAS[view][0])}>
             {VIEW_CAMERAS[view].map(still)}
           </ViewTile>
         ))}
-        {vision ? (
-          <ViewTile view={other} area="s4" onSelect={() => setMapView(other)}>
-            {other === 'map' ? <MapView snapshot={snapshot} variant="result" /> : <ProbMapView intervalMs={0} />}
-          </ViewTile>
-        ) : null}
-        {statsRow}
-        {actionsRow}
-      </ConsoleBody>
+      />
     );
   }
+
+  const body = (
+    <SplitBody>
+      <Column>{mapsZone}</Column>
+      <Column>
+        <Zone kind="cams" title="Kamery" hint={found ? 'zdjęcia z chwili znalezienia · kliknij, by powiększyć' : 'zdjęcia z końca sesji · kliknij, by powiększyć'}>
+          {cams}
+        </Zone>
+        {statsRow}
+        {actionsRow}
+      </Column>
+    </SplitBody>
+  );
 
   return (
     <div className="console">

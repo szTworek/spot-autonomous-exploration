@@ -5,26 +5,30 @@ import type { ManualLink, ManualState, SearchInfo, Snapshot, Velocity } from '..
 import {
   Banner,
   Chip,
+  CamGrid,
+  Column,
   ConsoleBar,
-  ConsoleBody,
+  LayerSwitch,
   LiveCam,
   MANUAL_SPEED_KEY,
+  MapSwitch,
   MapView,
   Panel,
   ProbCam,
   ProbMapView,
-  Segmented,
   SpeedSlider,
+  SplitBody,
   StopButton,
   Tele,
   VIEW_CAMERAS,
   ViewTile,
+  Zone,
   isCamView,
   useConsoleKeys,
   useStoredNumber,
   useViewSlots,
+  type CamView,
   type Tone,
-  type ViewKey,
 } from '../components/Console';
 import { Joystick, type Stick } from '../components/Joystick';
 import { CAMERAS } from '../components/ui';
@@ -97,7 +101,9 @@ export function Manual({
   const [linkUp, setLinkUp] = useState(true);
   const [starting, setStarting] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const { main, slots, select } = useViewSlots('front', search ? ['map', 'prob', 'left', 'right', 'back'] : ['left', 'right', 'back']);
+  // Dwie strefy: kamery (lewa połowa — przy sterowaniu najważniejsze) i mapy z przełącznikiem (prawa, tylko z szukaniem).
+  const { main: bigCam, slots: smallCams, select: selectCam } = useViewSlots('front', ['left', 'back', 'right']);
+  const [mapView, setMapView] = useState<'map' | 'prob'>('map');
   const [layer, setLayer] = useState<'photo' | 'prob'>('photo');
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [factor, setFactor] = useStoredNumber(MANUAL_SPEED_KEY, FACTOR.initial, FACTOR.min, FACTOR.max);
@@ -237,7 +243,11 @@ export function Manual({
   const failed = state.status === 'error' || (error !== null && !state.running);
   useConsoleKeys({
     onStop: failed || state.status === 'stopped' ? undefined : stop,
-    onView: select,
+    onView: (view) => {
+      if (view === 'map' || view === 'prob') {
+        if (search) setMapView(view);
+      } else if (isCamView(view)) selectCam(view);
+    },
     onSpeed: stepFactor,
     onLayer: search ? () => setLayer((l) => (l === 'photo' ? 'prob' : 'photo')) : undefined,
   });
@@ -250,9 +260,7 @@ export function Manual({
   const pct = Math.round(factor * 100);
   const speedDisplay = state.limits ? `${(state.limits.vx * factor).toFixed(2)} m/s · ${pct}%` : `${pct}%`;
 
-  function content(view: ViewKey, isMain: boolean) {
-    if (view === 'map') return <MapView snapshot={snapshot} variant="live" legend={isMain} />;
-    if (view === 'prob') return <ProbMapView />;
+  function cams(view: CamView, isMain: boolean) {
     return VIEW_CAMERAS[view].map((source) =>
       isMain && prob ? (
         <ProbCam key={`p-${source}`} source={source} label={camLabel(source)} active={state.running} />
@@ -261,8 +269,6 @@ export function Manual({
       ),
     );
   }
-
-  const areas = search ? '"s0 s1" "s2 s3" "s4 control"' : '"s0 s1" "s2 control"';
 
   return (
     <div className="console">
@@ -306,65 +312,62 @@ export function Manual({
       {error && !failed ? <Banner tone="err">{error}</Banner> : null}
       {found ? <Banner tone="found">Znaleziono przedmiot — zaznaczony na mapie</Banner> : null}
 
-      <ConsoleBody
-        areas={areas}
-        rows={search ? '1fr 1fr 1fr' : '1fr 1fr'}
-        main={
-          <ViewTile
-            view={main}
-            main
-            tools={
-              search && isCamView(main) ? (
-                <Segmented
-                  value={layer}
-                  options={[
-                    { value: 'photo', label: 'Obraz' },
-                    { value: 'prob', label: 'Prawdopodobieństwo' },
-                  ]}
-                  onChange={setLayer}
-                />
-              ) : null
-            }
-          >
-            {content(main, true)}
-          </ViewTile>
-        }
-      >
-        {slots.map((view, i) => (
-          <ViewTile key={view} view={view} area={`s${i}`} onSelect={() => select(view)}>
-            {content(view, false)}
-          </ViewTile>
-        ))}
-        <Panel area="control" title="Sterowanie">
-          <div className="cctl">
-            <Joystick disabled={!ready} onChange={(s) => (stick.current = s)} />
-            <div className="cctl-side">
-              <div className="keys" aria-label="Sterowanie klawiaturą">
-                {KEY_HINTS.map((k) => (
-                  <span key={k.code} className={`key ${pressed.has(k.code) ? 'key-on' : ''} ${ready ? '' : 'key-off'}`}>
-                    <b>{k.key}</b>
-                    <i>{k.hint}</i>
-                  </span>
-                ))}
+      <SplitBody cols={search ? '1fr 1fr' : '1fr 380px'}>
+        <Column>
+          <Zone kind="cams" title="Kamery" hint="przód u góry, tył na dole" keys="1–4">
+            <CamGrid
+              big={
+                <ViewTile view={bigCam} main tools={search ? <LayerSwitch value={layer} onChange={setLayer} /> : null}>
+                  {cams(bigCam as CamView, true)}
+                </ViewTile>
+              }
+              small={smallCams.map((view) => (
+                <ViewTile key={view} view={view} onSelect={() => selectCam(view)}>
+                  {cams(view as CamView, false)}
+                </ViewTile>
+              ))}
+            />
+          </Zone>
+        </Column>
+        <Column>
+          {search ? (
+            <Zone kind="maps" title="Mapy" hint="mapa lub prawdopodobieństwo" keys="5 · 6" flex={1.5}>
+              <ViewTile view={mapView} main tools={<MapSwitch value={mapView} onChange={setMapView} />}>
+                {mapView === 'map' ? <MapView snapshot={snapshot} variant="live" legend /> : <ProbMapView />}
+              </ViewTile>
+            </Zone>
+          ) : null}
+            <Panel title="Sterowanie">
+              <div className="cctl">
+                <Joystick disabled={!ready} onChange={(s) => (stick.current = s)} />
+                <div className="cctl-side">
+                  <div className="keys" aria-label="Sterowanie klawiaturą">
+                    {KEY_HINTS.map((k) => (
+                      <span key={k.code} className={`key ${pressed.has(k.code) ? 'key-on' : ''} ${ready ? '' : 'key-off'}`}>
+                        <b>{k.key}</b>
+                        <i>{k.hint}</i>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="cvel">
+                    <span>
+                      <em>przód</em>
+                      {fmt(vel.vx)} m/s
+                    </span>
+                    <span>
+                      <em>bok</em>
+                      {fmt(vel.vy)} m/s
+                    </span>
+                    <span>
+                      <em>obrót</em>
+                      {fmt(vel.rot)} rad/s
+                    </span>
+                  </div>
+                </div>
               </div>
-              <div className="cvel">
-                <span>
-                  <em>przód</em>
-                  {fmt(vel.vx)} m/s
-                </span>
-                <span>
-                  <em>bok</em>
-                  {fmt(vel.vy)} m/s
-                </span>
-                <span>
-                  <em>obrót</em>
-                  {fmt(vel.rot)} rad/s
-                </span>
-              </div>
-            </div>
-          </div>
-        </Panel>
-      </ConsoleBody>
+            </Panel>
+        </Column>
+      </SplitBody>
     </div>
   );
 }
