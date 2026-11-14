@@ -1,0 +1,379 @@
+/* Ekran eksperymentu (Experiments.tsx) — na bazie klas konsoli (console.css). */
+
+/* Lewa kolumna (ustawienia + tabela) przewija się, mapa po prawej zostaje na miejscu. */
+.xp .ccol:first-child {
+  overflow-y: auto;
+}
+
+.xp-panel {
+  flex: none;
+  overflow: visible;
+}
+
+.xp-runs {
+  flex: 1 1 auto;
+  min-height: 160px;
+  overflow: hidden;
+}
+
+.xp-panel .cpanel-ttl {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.xp-link {
+  margin-left: auto;
+  font: 600 12px var(--f-mono);
+  letter-spacing: 0.04em;
+  text-transform: none;
+  color: var(--accent);
+}
+
+.xp-check {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.xp-check li {
+  position: relative;
+  padding-left: 22px;
+}
+
+.xp-check li::before {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font: 700 14px var(--f-mono);
+}
+
+.xp-check li.ok::before {
+  content: '✓';
+  color: var(--found);
+}
+
+.xp-check li.bad::before {
+  content: '✕';
+  color: var(--stop);
+}
+
+.xp-check li.note {
+  color: var(--muted);
+}
+
+.xp-check li.note::before {
+  content: '!';
+  color: var(--verify);
+}
+
+.xp-panel input:not([type='checkbox']):not([type='range']) {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 500 15px var(--f-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.xp-panel input[aria-invalid='true'] {
+  border-color: var(--stop);
+  background: #fbe3e1;
+}
+
+.xp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.xp-grid label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.xp-grid .xp-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.xp-speed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.xp-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.xp-start {
+  justify-content: center;
+}
+
+.xp-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.xp-table-wrap {
+  min-height: 0;
+  overflow: auto;
+}
+
+.xp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.xp-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  text-align: left;
+  font: 500 11px var(--f-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.xp-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.xp-table .num {
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.xp-table tr.cur td {
+  background: var(--accent-soft);
+}
+
+.xp-table tr.xp-found td:nth-child(3) {
+  color: var(--found);
+  font-weight: 600;
+}
+
+.xp-table tr.xp-timeout td:nth-child(3),
+.xp-table tr.xp-exhausted td:nth-child(3) {
+  color: var(--verify);
+}
+
+.xp-table tr.xp-error td:nth-child(3),
+.xp-table tr.xp-stopped td:nth-child(3) {
+  color: var(--stop);
+}
+
+.xp-table tr.xp-pending td,
+.xp-table tr.xp-skipped td {
+  color: var(--muted);
+}
+
+
+.xp-field {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.xp-narrow {
+  max-width: 200px;
+}
+
+.xp-kind {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.xp-values {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.xp-values legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.xp-value {
+  display: inline-flex;
+  align-items: stretch;
+  width: 104px;
+}
+
+.xp-panel .xp-value input {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.xp-value button {
+  flex: none;
+  width: 30px;
+  border: 1px solid var(--line);
+  border-left: 0;
+  border-radius: 0 8px 8px 0;
+  background: var(--ground);
+  color: var(--muted);
+  font: 600 16px var(--f-ui);
+  cursor: pointer;
+}
+
+.xp-value button:hover:not(:disabled) {
+  color: var(--stop);
+}
+
+.xp-value button:disabled,
+.xp-add:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.xp-add {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font: 600 14px var(--f-ui);
+  cursor: pointer;
+}
+
+.xp-panel .cpanel-ttl button.xp-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.xp-panel .cpanel-ttl .xp-link + .xp-link {
+  margin-left: 12px;
+}
+
+.xp-table tr.clickable {
+  cursor: pointer;
+}
+
+.xp-table tr.clickable:hover td {
+  background: var(--ground);
+}
+
+.xp-table tr.sel td {
+  background: var(--accent-soft);
+  box-shadow: inset 0 -1px 0 var(--accent);
+}
+
+.xp-maps-link {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.xp-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+.xp-files button {
+  width: 100%;
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  font: 500 14px var(--f-ui);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.xp-files button:hover {
+  border-color: var(--line);
+}
+
+.xp-files li.sel button {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.xp-files span {
+  font: 400 12px var(--f-mono);
+  color: var(--muted);
+}
+
+.xp-maps {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.xp-maps figure {
+  margin: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--ground);
+}
+
+.xp-maps img {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+}
+
+.xp-maps figcaption {
+  font: 500 11px var(--f-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  text-align: center;
+}
+
+.xp-back-live {
+  align-self: flex-start;
+}

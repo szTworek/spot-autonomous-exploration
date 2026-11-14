@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -108,6 +108,26 @@ class ExplorationParams(BaseModel):
         default=0.02, gt=0.0, lt=1.0, description="Fałszywy alarm na komórkę i spojrzenie (do kalibracji)."
     )
     belief_p0: float = Field(default=0.01, gt=0.0, lt=1.0, description="Prior 'obiekt w komórce' dla P_cell.")
+
+    # --- Eksperymenty (experiment.py): limit czasu, powrót na start, oznaczenie przejazdu w CSV ---
+    search_time_limit: Optional[float] = Field(
+        default=None, gt=0.0, description="Limit czasu szukania [s]; po nim misja kończy się bez znalezienia."
+    )
+    return_home: bool = Field(
+        default=False, description="Po końcu szukania (znaleziony / brak celów / limit czasu) wróć na punkt startu."
+    )
+    home_vision_pose: Optional[tuple[float, float, float]] = Field(
+        default=None,
+        description="Punkt powrotu (x, y, yaw) w ramce vision; None = miejsce startu tej misji. "
+        "Ramka vision (odometria wizualna) dryfuje mniej niż odom między kolejnymi misjami.",
+    )
+    home_tolerance: float = Field(default=0.15, gt=0.0, description="Powrót: dopuszczalna odległość od startu [m].")
+    home_yaw_tolerance_deg: float = Field(
+        default=5.0, gt=0.0, description="Powrót: dopuszczalny błąd orientacji względem startu [deg]."
+    )
+    return_home_timeout: float = Field(default=300.0, gt=0.0, description="Powrót: limit czasu [s].")
+    experiment_id: Optional[str] = Field(default=None, description="Id eksperymentu (kolumna w CSV).")
+    run_index: Optional[int] = Field(default=None, ge=1, description="Numer przejazdu w eksperymencie.")
 
 
 def rot_for_speed(v_max: float) -> float:

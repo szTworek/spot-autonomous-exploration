@@ -549,6 +549,35 @@ button.cv:hover {
   height: 100%;
 }
 
+/* Mapa + prawdopodobieństwo: dwie połówki kafelka — obok siebie w szerokim, jedna pod drugą w wysokim. */
+.cv-both {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+}
+
+.cv-both-in {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  background: var(--line);
+}
+
+.cv-half {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--unknown);
+}
+
+@container (max-aspect-ratio: 1/1) {
+  .cv-both-in {
+    flex-direction: column;
+  }
+}
+
 /* mapy i prawdopodobieństwo na jasnym tle, jak w reszcie aplikacji */
 .cv:has(.cv-map),
 .cv:has(.cv-fill) {

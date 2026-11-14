@@ -13,6 +13,7 @@ import math
 import threading
 import time
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -20,7 +21,8 @@ import numpy as np
 
 import bosdyn.client
 import bosdyn.client.util
-from bosdyn.api import local_grid_pb2
+from bosdyn.api import local_grid_pb2, robot_state_pb2
+from bosdyn.client.estop import EndpointMismatchError, MotorsOnError
 from bosdyn.client.frame_helpers import (
     BODY_FRAME_NAME,
     ODOM_FRAME_NAME,
@@ -29,6 +31,7 @@ from bosdyn.client.frame_helpers import (
 )
 from bosdyn.client.image import ImageClient
 from bosdyn.client.lease import LeaseClient, LeaseKeepAlive
+from bosdyn.client.math_helpers import Quat, SE3Pose
 from bosdyn.client.local_grid import LocalGridClient
 from bosdyn.client.ray_cast import RayCastClient
 from bosdyn.client.robot_command import RobotCommandClient
@@ -54,6 +57,8 @@ from .frontiers import frontier_goal_candidates_explore
 from .grid_update import update_map_from_observation
 from .odm_loader import load_obstacle_distance_map
 from .params import ExplorationParams, rot_for_speed
+from .map_render import render_map_png
+from .run_log import append_run, experiment_csv_path, experiment_run_file
 from .search_goals import GoalChoice, GoalSearchConfig, choose_goal, path_costs
 from .search_mode import FOUND, VERIFY, ModeUpdate, SearchModeMachine
 from .planner import (
@@ -83,6 +88,14 @@ DRY_RUN_REPLAN_INTERVAL_S = 3.0
 
 # Weryfikacja podejrzanego obiektu: przednie kamery muszą patrzeć na cel z tą dokładnością.
 LOOK_YAW_TOLERANCE_RAD = math.radians(10.0)
+
+# Powrót na start (eksperyment): najmniejsza prędkość obrotu w miejscu [rad/s].
+HOME_MIN_ROT_SPEED = 0.15
+
+# Start misji przy włączonych silnikach: ile dłużej niż timeout E-Stopu czekać, aż robot usiądzie [s].
+MOTORS_OFF_EXTRA_WAIT_S = 25.0
+ESTOP_REGISTER_ATTEMPTS = 3
+_MOTORS_OFF = robot_state_pb2.PowerState.STATE_OFF
 
 # Statusy sesji.
 STATUS_IDLE = "idle"
@@ -193,6 +206,14 @@ def _filter_goals_by_recent(
     return goals
 
 
+def _home_walkable(cell_map: np.ndarray, inflation: int, through_unknown: bool) -> np.ndarray:
+    """Przejezdność dla powrotu na start: wolne komórki (jak A* szukania) albo wszystko poza przeszkodami."""
+    inflated = inflate_obstacles(occupied_bool(cell_map), inflation)
+    if through_unknown:
+        return (cell_map != OCCUPIED) & ~inflated
+    return walkable_for_planning(cell_map, inflated)
+
+
 def _inflation_fallback_sequence(r_max: int) -> list[int]:
     """Duża inflacja zatyka wąskie korytarze — próbuj od pełnego r w dół."""
     order = (r_max, r_max - 1, r_max - 2, max(0, r_max // 2), 0)
@@ -239,6 +260,21 @@ class ExplorationEngine:
         self._camera_preview: Optional[CameraPreview] = None
         self._search_info: Optional[dict] = None  # tryb przeszukiwania do snapshotu (goal_strategy="belief")
         self._capture: Optional[MissionCapture] = None  # zrzut kamer na koniec misji (ekran wyniku)
+        # Dziennik przejazdu (run_log.py): czasy time.monotonic(), None = jeszcze nie nastąpiło.
+        self._run_started_wall: Optional[datetime] = None
+        self._run_started_at: Optional[float] = None
+        self._run_ended_at: Optional[float] = None
+        self._first_belief_at: Optional[float] = None
+        self._found_at: Optional[float] = None
+        self._found_info: Optional[dict] = None
+        self._verify_targets = 0
+        self._trajectory: list[np.ndarray] = []
+        self._timed_out = False  # koniec przez search_time_limit
+        self._search_points: Optional[int] = None  # len(trajectory) na końcu szukania (reszta to powrót)
+        self._start_vision_pose: Optional[tuple[float, float, float]] = None  # (x, y, yaw) startu w ramce vision
+        self._phase = "search"  # search = szukanie, homing = powrót na start (return_home)
+        self._home_result: Optional[dict] = None
+        self._run_result: Optional[dict] = None  # wiersz dziennika po zakończeniu (experiment.py)
         # Prędkość ze suwaka w aplikacji (set_speed) — pętla czyta ją przy każdej komendzie ruchu.
         self._v_max = params.v_max
         self._v_rot_max = params.v_rot_max
@@ -278,6 +314,18 @@ class ExplorationEngine:
     def iteration(self) -> int:
         with self._lock:
             return self._iteration
+
+    @property
+    def phase(self) -> str:
+        """search = szukanie obiektu, homing = powrót na punkt startu (eksperyment)."""
+        with self._lock:
+            return self._phase
+
+    @property
+    def run_result(self) -> Optional[dict]:
+        """Wiersz dziennika przejazdu (run_log.COLUMNS) — dostępny po zakończeniu run()."""
+        with self._lock:
+            return self._run_result
 
     @property
     def error(self) -> Optional[str]:
@@ -484,6 +532,8 @@ class ExplorationEngine:
         state = worker.get_state() if worker is not None else None
         if state is None or state.search_log_odds is None:
             return None
+        if self._first_belief_at is None:
+            self._first_belief_at = time.monotonic()
         p0 = self.params.belief_p0
         cell_probability = 1.0 / (1.0 + np.exp(-(math.log(p0 / (1.0 - p0)) + state.search_log_odds)))
         update = machine.update(time.monotonic(), cell_probability, state.search_hits)
@@ -493,6 +543,11 @@ class ExplorationEngine:
             "target": [round(target[0], 3), round(target[1], 3)] if target is not None else None,
             "probability": round(update.probability, 3),
         }
+        if update.changed and update.mode == VERIFY:
+            self._verify_targets += 1
+        if update.mode == FOUND and self._found_at is None:
+            self._found_at = time.monotonic()
+            self._found_info = dict(self._search_info)
         return update
 
     def _plan_verify(
@@ -531,6 +586,71 @@ class ExplorationEngine:
         except Exception as exc:  # noqa: BLE001 - chcemy zaraportować każdy błąd sesji
             LOGGER.exception("Sesja eksploracji zakończona błędem.")
             self._set_status(STATUS_ERROR, error=str(exc))
+        finally:
+            self._log_run()
+
+    def _log_run(self) -> None:
+        """Wiersz do logs/exploration_runs.csv — tylko gdy robot faktycznie ruszył (status running)."""
+        started = self._run_started_at
+        if started is None:
+            return
+        ended = self._run_ended_at if self._run_ended_at is not None else time.monotonic()
+        status = self.status
+        if self._found_at is not None:
+            outcome = "found"
+        elif self._timed_out:
+            outcome = "timeout"
+        elif status == STATUS_FINISHED:
+            outcome = "exhausted"
+        else:
+            outcome = status
+        # Trasa samego szukania: punkty dopisane w trakcie powrotu na start (homing) są pominięte.
+        search_points = self._trajectory[: self._search_points] if self._search_points is not None else self._trajectory
+        traj = np.asarray(search_points, dtype=np.float64).reshape(-1, 2)
+        path_length = float(np.linalg.norm(np.diff(traj, axis=0), axis=1).sum()) if len(traj) > 1 else 0.0
+        found = self._found_info or {}
+        target = found.get("target") or [None, None]
+        params = self.params
+
+        def since_start(t: Optional[float]) -> Optional[float]:
+            return round(t - started, 2) if t is not None else None
+
+        home = self._home_result or {}
+        start_pose = self._start_vision_pose or (None, None, None)
+        row = {
+            "started_at": self._run_started_wall.isoformat(timespec="seconds") if self._run_started_wall else None,
+            "experiment_id": params.experiment_id,
+            "run_index": params.run_index,
+            "outcome": outcome,
+            "duration_s": since_start(ended),
+            "t_found_s": since_start(self._found_at),
+            "t_first_belief_s": since_start(self._first_belief_at),
+            "search_beta": params.search_beta,
+            "goal_strategy": params.goal_strategy,
+            "control": params.control,
+            "v_max": params.v_max,
+            "search_time_limit_s": params.search_time_limit,
+            "found_x": target[0],
+            "found_y": target[1],
+            "found_p": found.get("probability"),
+            "path_length_m": round(path_length, 2),
+            "verify_targets": self._verify_targets,
+            "iterations": self.iteration,
+            "returned_home": home.get("returned"),
+            "return_s": home.get("return_s"),
+            "home_error_m": home.get("error_m"),
+            "home_yaw_error_deg": home.get("yaw_error_deg"),
+            "start_x": None if start_pose[0] is None else round(start_pose[0], 4),
+            "start_y": None if start_pose[1] is None else round(start_pose[1], 4),
+            "start_yaw": None if start_pose[2] is None else round(start_pose[2], 5),
+            "dry_run": params.dry_run,
+            "error": self.error,
+        }
+        with self._lock:
+            self._run_result = row
+        append_run(row)
+        if params.experiment_id:
+            append_run(row, experiment_csv_path(params.experiment_id))
 
     def _run_inner(self) -> None:
         params = self.params
@@ -560,6 +680,7 @@ class ExplorationEngine:
         size = cell_map.shape[0]
         origin_xy: Optional[np.ndarray] = None
         trajectory: list[np.ndarray] = []
+        self._trajectory = trajectory  # ta sama lista — dziennik przejazdu liczy z niej długość trasy
 
         eff_clearance_m = max(float(params.robot_radius), 0.5 * float(params.resolution))
         radius_cells = max(0, int(math.ceil(eff_clearance_m / params.resolution)))
@@ -582,9 +703,7 @@ class ExplorationEngine:
         manual_thread: Optional[threading.Thread] = None
         manual_moving = False  # manual_sender_hz=0: komendy wysyła pętla
 
-        estop_keep_alive = register_estop(
-            robot, name=self._estop_name, timeout_sec=self._estop_timeout_sec
-        )
+        estop_keep_alive = self._register_estop_when_motors_off(robot, robot_state_client)
 
         try:
             with LeaseKeepAlive(lease_client, must_acquire=True, return_at_exit=True):
@@ -594,6 +713,8 @@ class ExplorationEngine:
                     LOGGER.info("Tryb dry-run: bez power/stand, prędkości nie są wysyłane.")
 
                 self._set_status(STATUS_RUNNING)
+                self._run_started_wall = datetime.now()
+                self._run_started_at = time.monotonic()
                 if manual and not params.dry_run and params.manual_sender_hz > 0:
                     manual_thread = threading.Thread(
                         target=self._manual_sender, args=(command_client, manual_stop), name="manual-sender", daemon=True
@@ -607,6 +728,17 @@ class ExplorationEngine:
                         if not params.dry_run:
                             stop_robot(command_client)
                         self._set_status(STATUS_STOPPED)
+                        break
+                    if (
+                        params.search_time_limit is not None
+                        and not manual
+                        and time.monotonic() - self._run_started_at >= params.search_time_limit
+                    ):
+                        LOGGER.info("Limit czasu szukania (%.0f s) — koniec bez znalezienia.", params.search_time_limit)
+                        if not params.dry_run:
+                            stop_robot(command_client)
+                        self._timed_out = True
+                        self._set_status(STATUS_FINISHED)
                         break
                     iteration += 1
 
@@ -629,6 +761,15 @@ class ExplorationEngine:
                     if origin_xy is None:
                         origin_xy = body_xy.copy()
                         LOGGER.info("Origin mapy: odom x=%.3f y=%.3f", origin_xy[0], origin_xy[1])
+                        vision_T_body = get_a_tform_b(
+                            robot_state.kinematic_state.transforms_snapshot, VISION_FRAME_NAME, BODY_FRAME_NAME
+                        )
+                        if vision_T_body is not None:
+                            self._start_vision_pose = (
+                                float(vision_T_body.x),
+                                float(vision_T_body.y),
+                                float(vision_T_body.rot.to_yaw()),
+                            )
                         map_extent = [
                             float(origin_xy[0] - params.half_extent),
                             float(origin_xy[0] + params.half_extent),
@@ -1013,7 +1154,36 @@ class ExplorationEngine:
                         stop_robot(command_client)
                     if self.status == STATUS_RUNNING:
                         self._set_status(STATUS_FINISHED)
+
+                # Koniec szukania — czas misji stąd, powrót na start nie jest wliczany.
+                self._run_ended_at = time.monotonic()
+                self._search_points = len(trajectory)
+                if params.experiment_id and params.run_index and origin_xy is not None:
+                    self._save_run_maps(origin_xy, size)
+                if (
+                    params.return_home
+                    and not params.dry_run
+                    and not manual
+                    and origin_xy is not None
+                    and self.status == STATUS_FINISHED
+                    and not self._stop_event.is_set()
+                ):
+                    self._take_capture(found=False)  # zrzut z końca szukania, nie z punktu startu
+                    self._return_home(
+                        robot_state_client,
+                        local_grid_client,
+                        command_client,
+                        odm,
+                        cell_map,
+                        origin_xy,
+                        map_extent,
+                        radius_cells,
+                        trajectory,
+                        iteration,
+                    )
         finally:
+            if self._run_ended_at is None:
+                self._run_ended_at = time.monotonic()  # przed zrzutem kamer i zamykaniem wątków (to nie jest czas misji)
             manual_stop.set()
             if manual_thread is not None:
                 manual_thread.join(timeout=2.0)
@@ -1025,6 +1195,301 @@ class ExplorationEngine:
                 LOGGER.warning("Nie udało się czysto zamknąć E-Stop.", exc_info=True)
             if self.status == STATUS_RUNNING:
                 self._set_status(STATUS_STOPPED)
+
+    def _save_run_maps(self, origin_xy: np.ndarray, size: int) -> None:
+        """Mapa i mapa prawdopodobieństwa z końca szukania (eksperyment) + surowe dane do npz.
+        Znaleziony obiekt jest zaznaczony na obu mapach. Błąd zapisu tylko loguje."""
+        params = self.params
+        experiment_id, run_index = params.experiment_id, params.run_index
+        try:
+            snapshot = self.get_latest_snapshot()
+            if snapshot is None or snapshot.cells is None or snapshot.origin_xy is None:
+                LOGGER.warning("Mapy przejazdu %d: brak snapshotu — nic nie zapisuję.", run_index)
+                return
+            worker = self.camera_worker
+            camera_state = worker.get_state() if worker is not None else None
+            target = (self._found_info or {}).get("target")
+            mark = None
+            if target is not None:
+                ti, tj = robot_xy_to_ij(np.asarray(target), origin_xy, params.half_extent, params.resolution, size)
+                mark = (ti, tj) if ij_in_bounds(ti, tj, size) else None
+            map_path = experiment_run_file(experiment_id, run_index, "map")
+            map_path.parent.mkdir(parents=True, exist_ok=True)
+            map_path.write_bytes(render_map_png(snapshot, camera_state, "occupancy", mark=mark))
+            experiment_run_file(experiment_id, run_index, "belief").write_bytes(
+                render_map_png(snapshot, camera_state, "belief", mark=mark)
+            )
+            arrays: dict[str, np.ndarray] = {
+                "cells": snapshot.cells,
+                "origin_xy": np.asarray(snapshot.origin_xy, dtype=np.float64),
+                "resolution": np.float64(snapshot.resolution),
+                "half_extent": np.float64(snapshot.half_extent),
+                "search_beta": np.float64(params.search_beta),
+                "trajectory": np.asarray(self._trajectory, dtype=np.float64).reshape(-1, 2),
+            }
+            if target is not None:
+                arrays["found_xy"] = np.asarray(target, dtype=np.float64)
+            if camera_state is not None:
+                arrays["camera_observed"] = camera_state.observed
+                for name in ("search_log_odds", "probability", "probability_observed"):
+                    value = getattr(camera_state, name, None)
+                    if value is not None:
+                        arrays[name] = value
+            np.savez_compressed(experiment_run_file(experiment_id, run_index, "data"), **arrays)
+            LOGGER.info("Mapy przejazdu %d zapisane w %s.", run_index, map_path.parent)
+        except Exception:  # noqa: BLE001 - zapis map nie może zatrzymać powrotu na start
+            LOGGER.warning("Nie udało się zapisać map przejazdu %s.", run_index, exc_info=True)
+
+    def _motor_state(self, robot_state_client: RobotStateClient) -> int:
+        return robot_state_client.get_robot_state().power_state.motor_power_state
+
+    def _wait_motors_off(self, robot_state_client: RobotStateClient) -> None:
+        """Czeka, aż silniki są całkiem wyłączone (STATE_OFF) — dopiero wtedy wolno zmienić konfigurację E-Stopu.
+
+        Po końcu misji E-Stop przestaje się meldować; po estop_timeout robot sam siada i wyłącza silniki
+        (STATE_ON -> STATE_POWERING_OFF -> STATE_OFF). robot.is_powered_on() sprawdza tylko STATE_ON, więc
+        w trakcie siadania zwraca False, choć robot nadal odrzuca zmianę konfiguracji (MotorsOnError).
+        """
+        if self._motor_state(robot_state_client) == _MOTORS_OFF:
+            return
+        timeout = self._estop_timeout_sec + MOTORS_OFF_EXTRA_WAIT_S
+        LOGGER.info("Silniki jeszcze włączone po poprzedniej sesji — czekam, aż robot usiądzie (max %.0f s).", timeout)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self._stop_event.is_set():
+                raise RuntimeError("Zatrzymano przed startem misji.")
+            time.sleep(0.5)
+            if self._motor_state(robot_state_client) == _MOTORS_OFF:
+                LOGGER.info("Silniki wyłączone — rejestruję E-Stop.")
+                return
+        raise RuntimeError(
+            f"Silniki robota nadal włączone po {timeout:.0f} s — inny klient trzyma E-Stop lub zasilanie "
+            "(tablet / inna aplikacja?). Wyłącz je i spróbuj ponownie."
+        )
+
+    def _register_estop_when_motors_off(self, robot, robot_state_client: RobotStateClient):
+        """E-Stop rejestrowany tylko przy wyłączonych silnikach (force_simple_setup).
+
+        Przy włączonych silnikach register_estop przechodzi na rejestrację w aktywnej konfiguracji, a ta
+        kończy się EndpointMismatchError — a gdyby się udała, EstopEndpoint.register() od razu wysyła CUT
+        (stojący robot traci zasilanie). Dlatego najpierw czekamy na STATE_OFF; gdyby silniki mimo to
+        były jeszcze włączone (wyścig z siadaniem), czekamy jeszcze raz i próbujemy ponownie.
+        """
+        for attempt in range(1, ESTOP_REGISTER_ATTEMPTS + 1):
+            self._wait_motors_off(robot_state_client)
+            try:
+                return register_estop(robot, name=self._estop_name, timeout_sec=self._estop_timeout_sec)
+            except (MotorsOnError, EndpointMismatchError) as exc:
+                if attempt == ESTOP_REGISTER_ATTEMPTS:
+                    raise
+                LOGGER.warning("Rejestracja E-Stopu: %s — czekam na wyłączenie silników i ponawiam.", type(exc).__name__)
+                time.sleep(1.0)
+        raise AssertionError("nieosiągalne")
+
+    def _integrate_local_grid(
+        self,
+        local_grid_client,
+        robot_state,
+        odom_T_vision,
+        odm,
+        cell_map: np.ndarray,
+        origin_xy: np.ndarray,
+    ) -> bool:
+        """Jedna obserwacja Local Grid -> cell_map (jak w pętli szukania); False = brak danych w tej iteracji."""
+        params = self.params
+        responses = local_grid_client.get_local_grids([odm.GRID_TYPE])
+        resp = next((r for r in responses if r.local_grid_type_name == odm.GRID_TYPE), None)
+        if resp is None or resp.status != odm.LG_STATUS_OK:
+            return False
+        pts_v, vals = odm.obstacle_grid_points_vision(resp, robot_state)
+        pts_odom = odom_T_vision.transform_cloud(pts_v)
+        occupied = vals < params.occupied_max_dist
+        unk = odm.unknown_mask_flat(resp, vals.size)
+        unk_mask = unk.astype(bool) if unk is not None else None
+        if unk_mask is not None:
+            occupied &= ~unk_mask
+        update_map_from_observation(
+            cell_map, pts_odom[:, :2], occupied, unk_mask, origin_xy, params.half_extent, params.resolution
+        )
+        return True
+
+    def _return_home(
+        self,
+        robot_state_client: RobotStateClient,
+        local_grid_client,
+        command_client,
+        odm,
+        cell_map: np.ndarray,
+        origin_xy: np.ndarray,
+        map_extent: Optional[list[float]],
+        radius_cells: int,
+        trajectory: list[np.ndarray],
+        iteration: int,
+    ) -> None:
+        """Powrót na punkt startu eksperymentu (params.home_vision_pose albo start tej misji) i obrót do
+        orientacji startowej. A* po mapie zbudowanej w trakcie szukania (aktualizowanej dalej z Local Grid).
+
+        Punkt startu jest trzymany w ramce vision i co iterację przeliczany do odom — vision dryfuje
+        mniej, więc kolejne przejazdy startują z tego samego miejsca na podłodze. Sukces: status
+        finished; brak ścieżki / przekroczony czas: status error (eksperyment się zatrzymuje).
+        """
+        params = self.params
+        home = params.home_vision_pose or self._start_vision_pose
+        if home is None:
+            self._set_status(STATUS_ERROR, error="Powrót na start: brak pozycji startu w ramce vision.")
+            self._home_result = {"returned": False}
+            return
+        vision_T_home = SE3Pose(home[0], home[1], 0.0, Quat.from_yaw(home[2]))
+        size = cell_map.shape[0]
+        yaw_tolerance = math.radians(params.home_yaw_tolerance_deg)
+        direct_m = 0.6  # tak blisko startu jedziemy prosto na punkt (komórka A* ma 10 cm, start był wolny)
+        replan_s = 3.0
+
+        with self._lock:
+            self._phase = "homing"
+        self._set_status(STATUS_RUNNING)
+        LOGGER.info("Powrót na start: vision x=%.2f y=%.2f yaw=%.1f°.", home[0], home[1], math.degrees(home[2]))
+        t0 = time.monotonic()
+        path: Optional[list[tuple[int, int]]] = None
+        planned_at = 0.0
+        path_inflation = radius_cells
+        through_unknown = False  # bieżąca ścieżka idzie też przez nieznane komórki
+        warned_unknown = False
+        no_path_since: Optional[float] = None
+
+        def fail(message: str) -> None:
+            stop_robot(command_client)
+            LOGGER.error("Powrót na start: %s", message)
+            self._home_result = {"returned": False, "return_s": round(time.monotonic() - t0, 2)}
+            self._set_status(STATUS_ERROR, error=f"Powrót na start: {message}")
+
+        while True:
+            if self._stop_event.is_set():
+                stop_robot(command_client)
+                self._home_result = {"returned": False, "return_s": round(time.monotonic() - t0, 2)}
+                self._set_status(STATUS_STOPPED)
+                return
+            if time.monotonic() - t0 > params.return_home_timeout:
+                fail(f"nie udało się wrócić w {params.return_home_timeout:.0f} s.")
+                return
+            iteration += 1
+
+            robot_state = robot_state_client.get_robot_state()
+            snapshot = robot_state.kinematic_state.transforms_snapshot
+            odom_T_body = get_a_tform_b(snapshot, ODOM_FRAME_NAME, BODY_FRAME_NAME)
+            odom_T_vision = get_a_tform_b(snapshot, ODOM_FRAME_NAME, VISION_FRAME_NAME)
+            if odom_T_body is None or odom_T_vision is None:
+                stop_robot(command_client)
+                time.sleep(params.period)
+                continue
+            body_xy = np.array([odom_T_body.x, odom_T_body.y], dtype=np.float64)
+            yaw = float(odom_T_body.rot.to_yaw())
+            odom_T_home = odom_T_vision * vision_T_home
+            home_xy = np.array([odom_T_home.x, odom_T_home.y], dtype=np.float64)
+            home_yaw = float(odom_T_home.rot.to_yaw())
+            trajectory.append(body_xy.copy())
+
+            ri, rj = robot_xy_to_ij(body_xy, origin_xy, params.half_extent, params.resolution, size)
+            hi, hj = robot_xy_to_ij(home_xy, origin_xy, params.half_extent, params.resolution, size)
+            if not (ij_in_bounds(ri, rj, size) and ij_in_bounds(hi, hj, size)):
+                fail("robot albo punkt startu poza mapą.")
+                return
+            try:
+                self._integrate_local_grid(local_grid_client, robot_state, odom_T_vision, odm, cell_map, origin_xy)
+            except Exception:  # noqa: BLE001 - jedna zła obserwacja nie przerywa powrotu
+                LOGGER.warning("Powrót na start: błąd Local Grid — jadę po dotychczasowej mapie.", exc_info=True)
+            stamp_robot_footprint_free(cell_map, ri, rj, max(1, min(radius_cells + 1, 3)))
+
+            v_max, v_rot_max = self._speed_limits()
+            dist = math.hypot(home_xy[0] - body_xy[0], home_xy[1] - body_xy[1])
+            message = f"Powrót na start · {dist:.2f} m"
+            if dist <= params.home_tolerance:
+                yaw_error = wrap_pi(home_yaw - yaw)
+                if abs(yaw_error) <= yaw_tolerance:
+                    stop_robot(command_client)
+                    self._home_result = {
+                        "returned": True,
+                        "return_s": round(time.monotonic() - t0, 2),
+                        "error_m": round(dist, 3),
+                        "yaw_error_deg": round(math.degrees(yaw_error), 1),
+                    }
+                    LOGGER.info(
+                        "Powrót na start zakończony: %.2f m, %.1f° od startu (%.0f s).",
+                        dist, math.degrees(yaw_error), self._home_result["return_s"],
+                    )
+                    self._publish(
+                        self._build_snapshot(
+                            iteration, STATUS_FINISHED, cell_map, origin_xy, map_extent, body_xy, yaw,
+                            trajectory, None, None, path_inflation, message="Robot na punkcie startu.",
+                        )
+                    )
+                    self._set_status(STATUS_FINISHED)
+                    return
+                vx, vy = 0.0, 0.0
+                # Min. prędkość obrotu: przy kilku stopniach błędu k_rot * błąd jest tak małe, że robot stoi.
+                v_rot = math.copysign(min(v_rot_max, max(HOME_MIN_ROT_SPEED, abs(params.k_rot * yaw_error))), yaw_error)
+                message = "Powrót na start · obrót do orientacji startowej"
+            else:
+                if dist <= direct_m:
+                    path = None
+                    target = (float(home_xy[0]), float(home_xy[1]))
+                else:
+                    walkable = _home_walkable(cell_map, path_inflation, through_unknown)
+                    walkable[ri, rj] = True
+                    blocked = path is not None and not _path_valid_from(path, _closest_path_index(path, ri, rj), walkable)
+                    if path is None or blocked or time.monotonic() - planned_at >= replan_s:
+                        path = None
+                        # Najpierw po wolnych komórkach; gdy się nie da — także przez nieznane (nigdy przez
+                        # przeszkody). Spot ma własne omijanie przeszkód, więc nieznane nie jest groźne.
+                        for unknown_ok in (False, True):
+                            for r_try in _inflation_fallback_sequence(radius_cells):
+                                w_try = _home_walkable(cell_map, r_try, unknown_ok)
+                                w_try[ri, rj] = True
+                                w_try[hi, hj] = True
+                                path = astar((ri, rj), (hi, hj), w_try)
+                                if path:
+                                    path_inflation, through_unknown = r_try, unknown_ok
+                                    break
+                            if path:
+                                break
+                        planned_at = time.monotonic()
+                        if path and through_unknown and not warned_unknown:
+                            warned_unknown = True
+                            LOGGER.info("Powrót na start: droga po wolnych komórkach zamknięta — jadę także przez nieznane.")
+                        if not path:
+                            # Zwykle chwilowe (człowiek w przejściu): stoimy i ponawiamy aż do return_home_timeout.
+                            if no_path_since is None:
+                                no_path_since = time.monotonic()
+                                LOGGER.warning(
+                                    "Powrót na start: brak ścieżki (%.2f m do startu, komórka startu=%d, robota=%d) — "
+                                    "czekam, aż droga się zwolni.",
+                                    dist, int(cell_map[hi, hj]), int(cell_map[ri, rj]),
+                                )
+                            stop_robot(command_client)
+                            self._publish(
+                                self._build_snapshot(
+                                    iteration, STATUS_RUNNING, cell_map, origin_xy, map_extent, body_xy, yaw,
+                                    trajectory, None, (hi, hj), path_inflation,
+                                    message="Powrót na start · brak drogi, czekam aż się zwolni",
+                                )
+                            )
+                            time.sleep(1.0)
+                            continue
+                        if no_path_since is not None:
+                            LOGGER.info("Powrót na start: droga znowu wolna po %.0f s.", time.monotonic() - no_path_since)
+                            no_path_since = None
+                    path_world = _path_to_world(path, origin_xy, params.half_extent, params.resolution)
+                    target = _pick_subgoal(path_world, body_xy, params.lookahead)
+                vx, vy, v_rot = velocity_toward_goal(body_xy, yaw, target, v_max, params.k_rot, v_rot_max)
+                vx, vy, v_rot = avoid_blind_sectors(vx, vy, v_rot, params.blind_cameras)
+            send_velocity_body(command_client, vx, vy, v_rot)
+            self._publish(
+                self._build_snapshot(
+                    iteration, STATUS_RUNNING, cell_map, origin_xy, map_extent, body_xy, yaw,
+                    trajectory, path, (hi, hj), path_inflation, message=message,
+                )
+            )
+            time.sleep(params.period)
 
     def _publish_mapping_only(
         self,

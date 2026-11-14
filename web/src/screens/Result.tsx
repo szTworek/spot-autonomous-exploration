@@ -10,8 +10,7 @@ import {
   ConsoleBar,
   LayerSwitch,
   MapSwitch,
-  MapView,
-  ProbMapView,
+  MapZoneView,
   RobotState,
   StillCam,
   SplitBody,
@@ -22,6 +21,7 @@ import {
   exploredArea,
   useBlockSpaceOnButtons,
   type CamView,
+  type MapViewKey,
   type Tone,
 } from '../components/Console';
 import { CAMERAS, Spinner } from '../components/ui';
@@ -72,7 +72,7 @@ export function Result({ kind, outcome, snapshot, durationMs, error, vision, act
   const [capture, setCapture] = useState<MissionCapture | null>(null);
   const [zoomed, setZoomed] = useState<CameraSource | null>(null);
   const found = outcome === 'found';
-  const [mapView, setMapView] = useState<'map' | 'prob'>(kind === 'manual' && vision && !found ? 'prob' : 'map');
+  const [mapView, setMapView] = useState<MapViewKey>(kind === 'manual' && vision && !found ? 'prob' : 'map');
   const [layer, setLayer] = useState<'photo' | 'prob'>('photo');
   const [busy, setBusy] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -150,7 +150,7 @@ export function Result({ kind, outcome, snapshot, durationMs, error, vision, act
   const mapsZone = (
     <Zone kind="maps" title="Mapy" hint={found ? 'miejsce przedmiotu i trasa' : 'trasa i zbadany obszar'}>
       <ViewTile view={mapView} main tools={vision ? <MapSwitch value={mapView} onChange={setMapView} /> : null}>
-        {mapView === 'map' ? <MapView snapshot={snapshot} variant="result" legend /> : <ProbMapView intervalMs={0} />}
+        <MapZoneView view={mapView} snapshot={snapshot} variant="result" intervalMs={0} />
       </ViewTile>
     </Zone>
   );

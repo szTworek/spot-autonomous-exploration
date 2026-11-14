@@ -9,10 +9,11 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import get_settings
-from routers import camera, connection, debug, diagnostics, exploration, manual, object_model
+from routers import calibration, camera, connection, debug, diagnostics, experiments, exploration, manual, object_model
 from services import debug_log
 from services.autonomous_exploration.degraded_mode import parse_blind_cameras
 from services.autonomous_exploration.manager import manager
+from services.camera_mapping.calibration_log import calibration_recorder
 from services.manual_control.manager import manual_manager
 
 LOGGER = logging.getLogger("uvicorn.error")
@@ -37,6 +38,7 @@ async def lifespan(app: FastAPI):
     # Na zamknięciu serwera zatrzymaj eksplorację (stop robota + zwolnienie lease/estop).
     manager.stop()
     manual_manager.stop()
+    calibration_recorder.stop()  # domyka CSV nagrania kalibracji
 
 
 app = FastAPI(title="Inzynierka backend", lifespan=lifespan)
@@ -88,6 +90,8 @@ app.include_router(debug.router)
 app.include_router(diagnostics.router)
 app.include_router(connection.router)
 app.include_router(manual.router)
+app.include_router(experiments.router)
+app.include_router(calibration.router)
 
 
 @app.get("/")

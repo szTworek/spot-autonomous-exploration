@@ -16,18 +16,11 @@ from services.autonomous_exploration.manager import (
     ExplorationConfigError,
     manager,
 )
-from services.autonomous_exploration.cell_constants import UNKNOWN
 from services.autonomous_exploration.degraded_mode import parse_blind_cameras
+from services.autonomous_exploration.experiment import experiment_runner
+from services.autonomous_exploration.map_render import render_map_png
 from services.autonomous_exploration.params import SPEED_MAX, SPEED_MIN, ExplorationParams, rot_for_speed
-from services.camera_mapping.projection import GridSpec
 from services.manual_control.manager import manual_manager
-from services.camera_mapping.render import (
-    belief_layer_overlay,
-    colour_layer_overlay,
-    probability_layer_overlay,
-    to_png,
-    topdown_image,
-)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -45,23 +38,13 @@ def _status_payload() -> dict:
     }
 
 
-@router.post("/start")
-async def start_exploration(params: Optional[ExplorationParams] = None) -> dict:
+def launch_mission(params: ExplorationParams) -> None:
+    """Start misji z ustawieniami backendu (VISION, BLIND_CAMERAS, dane logowania) — wspólne dla
+    /exploration/start i eksperymentów. Rzuca ExplorationAlreadyRunningError / ExplorationConfigError."""
     settings = get_settings()
-    if manual_manager.is_running():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Działa tryb manualny — zakończ go przed misją poszukiwania.",
-        )
-    effective = params or ExplorationParams()
-    if "v_max" in effective.model_fields_set:
-        if not SPEED_MIN <= effective.v_max <= SPEED_MAX:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Prędkość poza zakresem {SPEED_MIN:.2f}–{SPEED_MAX:.2f} m/s.",
-            )
-        if "v_rot_max" not in effective.model_fields_set:
-            effective = effective.model_copy(update={"v_rot_max": rot_for_speed(effective.v_max)})
+    effective = params
+    if "v_max" in effective.model_fields_set and "v_rot_max" not in effective.model_fields_set:
+        effective = effective.model_copy(update={"v_rot_max": rot_for_speed(effective.v_max)})
     if not settings.vision:
         # Bez vision nie liczymy P(obiekt) — wątek kamer mapuje tylko kolory.
         effective = effective.model_copy(update={"object_probability": False})
@@ -69,15 +52,36 @@ async def start_exploration(params: Optional[ExplorationParams] = None) -> dict:
     if blind and not effective.blind_cameras:
         # Tryb awaryjny włączony w .env (BLIND_CAMERAS) — obowiązuje każdą misję.
         effective = effective.model_copy(update={"blind_cameras": blind})
-    try:
-        manager.start(
-            params=effective,
-            hostname=settings.spot_hostname,
-            username=settings.spot_username,
-            password=settings.spot_password,
-            estop_name=settings.estop_name,
-            estop_timeout_sec=settings.estop_timeout_sec,
+    manager.start(
+        params=effective,
+        hostname=settings.spot_hostname,
+        username=settings.spot_username,
+        password=settings.spot_password,
+        estop_name=settings.estop_name,
+        estop_timeout_sec=settings.estop_timeout_sec,
+    )
+
+
+@router.post("/start")
+async def start_exploration(params: Optional[ExplorationParams] = None) -> dict:
+    if manual_manager.is_running():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Działa tryb manualny — zakończ go przed misją poszukiwania.",
         )
+    if experiment_runner.is_running():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Trwa eksperyment — zatrzymaj go przed osobną misją.",
+        )
+    effective = params or ExplorationParams()
+    if "v_max" in effective.model_fields_set and not SPEED_MIN <= effective.v_max <= SPEED_MAX:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Prędkość poza zakresem {SPEED_MIN:.2f}–{SPEED_MAX:.2f} m/s.",
+        )
+    try:
+        launch_mission(effective)
     except ExplorationAlreadyRunningError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ExplorationConfigError as exc:
@@ -161,46 +165,11 @@ async def exploration_map(
             status_code=status.HTTP_409_CONFLICT,
             detail="Brak mapy — uruchom eksplorację i poczekaj na pierwszą iterację.",
         )
-    grid = GridSpec(snapshot.origin_xy[0], snapshot.origin_xy[1], snapshot.half_extent, snapshot.resolution)
-
     worker = manager.get_camera_worker()
     camera_state = worker.get_state() if worker is not None else None
-    overlay = weight = None
-    cameras = {}
-    # Kadr wspólny dla wszystkich warstw (znane komórki siatki + widziane przez kamery), żeby
-    # mapy wyświetlane obok siebie miały identyczny kadr i skalę.
-    crop_to = snapshot.cells != UNKNOWN
-    if camera_state is not None and camera_state.grid == grid:
-        crop_to = crop_to | camera_state.observed
-        cameras = {name: p.view.odom_T_cam for name, p in camera_state.projections.items()}
-        if layer == "colour":
-            overlay, weight = colour_layer_overlay(camera_state.colour, camera_state.observed)
-        elif layer == "probability" and camera_state.probability is not None:
-            overlay, weight = probability_layer_overlay(camera_state.probability, camera_state.probability_observed)
-        elif layer == "belief" and camera_state.search_log_odds is not None:
-            overlay, weight = belief_layer_overlay(camera_state.search_log_odds)
-
-    robot = snapshot.robot or {}
-
-    def render() -> bytes:
-        image = topdown_image(
-            grid,
-            snapshot.cells,
-            overlay,
-            weight,
-            cameras,
-            robot_xy=(robot["x"], robot["y"]) if robot else None,
-            robot_yaw=robot.get("yaw"),
-            trajectory=snapshot.trajectory,
-            path=snapshot.path,
-            goal=snapshot.goal,
-            crop=crop,
-            crop_to=crop_to,
-            mark=(mark_row, mark_col) if mark_row is not None and mark_col is not None else None,
-        )
-        return to_png(image)
-
-    return Response(await run_in_threadpool(render), media_type="image/png", headers={"Cache-Control": "no-store"})
+    mark = (mark_row, mark_col) if mark_row is not None and mark_col is not None else None
+    png = await run_in_threadpool(render_map_png, snapshot, camera_state, layer, crop, mark)
+    return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.websocket("/stream")
@@ -217,11 +186,12 @@ async def stream_exploration(websocket: WebSocket) -> None:
         # Status początkowy, by frontend od razu wiedział, w jakim stanie jest backend.
         initial = _status_payload()
         await websocket.send_json({"type": "status", **initial})
-        last_status = initial["status"]
+        last_status = (initial["status"], initial.get("phase"))
 
         while True:
             state = _status_payload()
-            current_status = state["status"]
+            # Faza też: powrót na start (eksperyment) może zacząć się bez widocznej zmiany statusu.
+            current_status = (state["status"], state.get("phase"))
 
             if current_status != last_status:
                 await websocket.send_json({"type": "status", **state})

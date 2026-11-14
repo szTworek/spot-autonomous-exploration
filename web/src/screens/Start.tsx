@@ -8,6 +8,8 @@ export function Start({
   visionAvailable,
   onNext,
   onManual,
+  onExperiments,
+  onCalibration,
   notice = null,
 }: {
   hostname: string;
@@ -17,6 +19,10 @@ export function Start({
   onNext: () => void;
   /** search = sterowanie z szukaniem przedmiotu (najpierw zdjęcia przedmiotu). */
   onManual: (search: boolean) => void;
+  /** Eksperyment z parametrem beta: seria misji z jednego punktu startu. */
+  onExperiments: () => void;
+  /** Nagrywanie danych do estymacji P_fa i P_d detektora. */
+  onCalibration: () => void;
   /** Krótki komunikat na górze (np. „Sesja ręczna zakończona · 06:40”). */
   notice?: string | null;
 }) {
@@ -51,6 +57,12 @@ export function Start({
         </button>
         <button type="button" className="btn btn-ghost" onClick={() => (visionAvailable ? setAsk(true) : onManual(false))}>
           Tryb manualny — steruj Spotem
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onExperiments}>
+          Eksperymenty — porównanie wartości beta
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onCalibration}>
+          Kalibracja detektora — dane do P_fa i P_d
         </button>
       </footer>
 

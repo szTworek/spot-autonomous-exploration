@@ -11,8 +11,9 @@ import { LiveImage, useLiveFrame, usePolledImage } from './LiveImage';
 import { MapCanvas } from './MapCanvas';
 import { Spinner } from './ui';
 
-export type ViewKey = 'front' | 'left' | 'right' | 'back' | 'map' | 'prob';
-export type CamView = Exclude<ViewKey, 'map' | 'prob'>;
+export type ViewKey = 'front' | 'left' | 'right' | 'back' | 'map' | 'prob' | 'both';
+export type MapViewKey = 'map' | 'prob' | 'both';
+export type CamView = Exclude<ViewKey, MapViewKey>;
 
 export const VIEW_META: Record<ViewKey, { name: string; key: string }> = {
   front: { name: 'Przód', key: '1' },
@@ -21,7 +22,10 @@ export const VIEW_META: Record<ViewKey, { name: string; key: string }> = {
   back: { name: 'Tył', key: '4' },
   map: { name: 'Mapa', key: '5' },
   prob: { name: 'Prawdopodobieństwo', key: '6' },
+  both: { name: 'Mapa + prawdopodobieństwo', key: '7' },
 };
+
+export const isMapView = (view: ViewKey): view is MapViewKey => view === 'map' || view === 'prob' || view === 'both';
 
 /** Kamery widoku. Przednie są skrzyżowane (lewa patrzy w prawo), więc po lewej stronie kafelka „Przód”
  *  stoi frontright — do potwierdzenia na robocie. */
@@ -32,7 +36,7 @@ export const VIEW_CAMERAS: Record<CamView, CameraSource[]> = {
   back: ['back'],
 };
 
-export const isCamView = (view: ViewKey): view is CamView => view !== 'map' && view !== 'prob';
+export const isCamView = (view: ViewKey): view is CamView => !isMapView(view);
 
 /** Widok kamery, w której stronę leży punkt (x, y) względem robota — np. kamera, która widzi podejrzany obiekt. */
 export function viewToward(robot: { x: number; y: number; yaw: number } | null, point: [number, number] | null): CamView | null {
@@ -109,7 +113,7 @@ export function useViewSlots(initialMain: ViewKey, initialSlots: ViewKey[]) {
   return { main: state.main, slots: state.slots, select };
 }
 
-/** Skróty konsoli: Spacja = STOP, 1–6 = widok, [ ] = prędkość, P = nakładka prawdopodobieństwa.
+/** Skróty konsoli: Spacja = STOP, 1–7 = widok, [ ] = prędkość, P = nakładka prawdopodobieństwa.
  *  Pomijane, gdy fokus jest w polu tekstowym. */
 export function useConsoleKeys(handlers: {
   onStop?: () => void;
@@ -120,7 +124,7 @@ export function useConsoleKeys(handlers: {
   const ref = useRef(handlers);
   ref.current = handlers;
   useEffect(() => {
-    // Po e.key, nie e.code: działa też klawiatura numeryczna (1–6).
+    // Po e.key, nie e.code: działa też klawiatura numeryczna (1–7).
     const byKey = Object.fromEntries(Object.entries(VIEW_META).map(([view, meta]) => [meta.key, view as ViewKey]));
     const down = (e: KeyboardEvent) => {
       const t = e.target;
@@ -336,14 +340,15 @@ export function LayerSwitch({
   );
 }
 
-/** Przełącznik strefy map: mapa albo mapa prawdopodobieństwa. */
-export function MapSwitch({ value, onChange }: { value: 'map' | 'prob'; onChange: (value: 'map' | 'prob') => void }) {
+/** Przełącznik strefy map: mapa, mapa prawdopodobieństwa albo obie obok siebie. */
+export function MapSwitch({ value, onChange }: { value: MapViewKey; onChange: (value: MapViewKey) => void }) {
   return (
     <Segmented
       value={value}
       options={[
         { value: 'map', label: 'Mapa' },
         { value: 'prob', label: 'Prawdopodobieństwo' },
+        { value: 'both', label: 'Mapa + P' },
       ]}
       onChange={onChange}
     />
@@ -512,6 +517,35 @@ export function MapView({ snapshot, variant, legend }: { snapshot: Snapshot | nu
 
 export function ProbMapView({ intervalMs = 1500 }: { intervalMs?: number }) {
   return <LiveImage url={api.probabilityMapUrl()} label="Prawdopodobieństwo — czekam na dane z kamer" intervalMs={intervalMs} className="cv-fill" alt="Mapa prawdopodobieństwa" />;
+}
+
+/** Zawartość strefy map wg przełącznika. both = mapa i mapa prawdopodobieństwa obok siebie
+ *  (w szerokim kafelku w poziomie, w wysokim jedna pod drugą). */
+export function MapZoneView({
+  view,
+  snapshot,
+  variant,
+  intervalMs,
+}: {
+  view: MapViewKey;
+  snapshot: Snapshot | null;
+  variant: 'live' | 'result';
+  intervalMs?: number;
+}) {
+  if (view === 'map') return <MapView snapshot={snapshot} variant={variant} legend />;
+  if (view === 'prob') return <ProbMapView intervalMs={intervalMs} />;
+  return (
+    <div className="cv-both">
+      <div className="cv-both-in">
+        <div className="cv-half">
+          <MapView snapshot={snapshot} variant={variant} legend />
+        </div>
+        <div className="cv-half">
+          <ProbMapView intervalMs={intervalMs} />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function Panel({ title, flex = 1, children }: { title: string; flex?: number; children: ReactNode }) {
