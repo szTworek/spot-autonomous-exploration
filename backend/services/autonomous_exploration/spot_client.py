@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import bosdyn.client
 import bosdyn.client.lease
 from bosdyn.client.estop import EstopClient, EstopEndpoint, EstopKeepAlive, MotorsOnError
-from bosdyn.client.robot_command import RobotCommandBuilder, RobotCommandClient, blocking_stand
+from bosdyn.client.robot_command import ExpiredError, RobotCommandBuilder, RobotCommandClient, blocking_stand
 
 if TYPE_CHECKING:
     from bosdyn.client.robot import Robot
@@ -17,6 +17,11 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 
 VELOCITY_CMD_HORIZON_S = 0.6
+# Ile kolejnych komend prędkości może dotrzeć przeterminowanych (ExpiredError), zanim uznamy łącze za zerwane.
+# Przy ~4 Hz pętli 5 komend to ok. 1.25 s bez skutecznej komendy; robot i tak staje po VELOCITY_CMD_HORIZON_S.
+MAX_CONSECUTIVE_EXPIRED = 5
+
+_consecutive_expired = 0
 
 
 def connect_robot(hostname: str, username: str, password: str) -> "Robot":
@@ -70,9 +75,36 @@ def send_velocity_body(
     v_x: float,
     v_y: float,
     v_rot: float,
-) -> int:
+) -> int | None:
+    """Wysyła komendę prędkości z horyzontem VELOCITY_CMD_HORIZON_S; zwraca id komendy.
+
+    Komenda, która dotarła do robota po swoim end_time (skok latencji Wi-Fi albo nieaktualna
+    synchronizacja zegarów), jest przez robota odrzucana (ExpiredError). Pojedyncze takie
+    odrzucenie jest niegroźne — robot po prostu nie dostał tej jednej komendy i sam stanie po
+    upływie horyzontu poprzedniej — więc zwracamy None i jedziemy dalej. Dopiero
+    MAX_CONSECUTIVE_EXPIRED odrzuceń z rzędu traktujemy jako utratę łącza i podnosimy błąd.
+    """
+    global _consecutive_expired
     cmd = RobotCommandBuilder.synchro_velocity_command(v_x=v_x, v_y=v_y, v_rot=v_rot)
-    return command_client.robot_command(cmd, end_time_secs=time.time() + VELOCITY_CMD_HORIZON_S)
+    sent_at = time.time()
+    try:
+        cmd_id = command_client.robot_command(cmd, end_time_secs=sent_at + VELOCITY_CMD_HORIZON_S)
+    except ExpiredError:
+        _consecutive_expired += 1
+        LOGGER.warning(
+            "Komenda prędkości przeterminowana po dotarciu do robota (%d/%d z rzędu, odpowiedź po %.2f s).",
+            _consecutive_expired, MAX_CONSECUTIVE_EXPIRED, time.time() - sent_at,
+        )
+        if _consecutive_expired >= MAX_CONSECUTIVE_EXPIRED:
+            _consecutive_expired = 0
+            raise RuntimeError(
+                f"{MAX_CONSECUTIVE_EXPIRED} kolejnych komend prędkości dotarło do robota po terminie "
+                f"(horyzont {VELOCITY_CMD_HORIZON_S} s) — zbyt duże opóźnienie łącza lub rozjechana "
+                "synchronizacja zegarów."
+            )
+        return None
+    _consecutive_expired = 0
+    return cmd_id
 
 
 def velocity_feedback_status(command_client: RobotCommandClient, cmd_id: int) -> str:

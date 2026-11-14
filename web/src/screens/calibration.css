@@ -1,0 +1,134 @@
+/* Ekran kalibracji detektora (Calibration.tsx) — na bazie klas konsoli i eksperymentów. */
+
+.cal .ccol {
+  overflow-y: auto;
+}
+
+.cal textarea {
+  font: inherit;
+  resize: vertical;
+}
+
+.cal-confirm {
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.cal-totals {
+  margin: 0 0 8px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cal-totals div {
+  display: grid;
+  gap: 2px;
+}
+
+.cal-totals dt {
+  font: 600 11px var(--f-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.65;
+}
+
+.cal-totals dd {
+  margin: 0;
+  font: 600 14px var(--f-mono);
+}
+
+.cal-cov {
+  width: 100%;
+  border-collapse: collapse;
+  font: 12px var(--f-mono);
+}
+
+.cal-cov th,
+.cal-cov td {
+  padding: 2px 6px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cal-cov thead th {
+  font-weight: 600;
+  opacity: 0.7;
+}
+
+.cal-cov tbody th {
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+.cal-cov td i {
+  margin-left: 6px;
+  font-style: italic;
+  color: var(--accent);
+}
+
+.cal-cov td.none {
+  opacity: 0.35;
+}
+
+.cal-cov td.low {
+  background: color-mix(in srgb, #d9534f 18%, transparent);
+}
+
+.cal-cov td.mid {
+  background: color-mix(in srgb, #e0a800 18%, transparent);
+}
+
+.cal-cov td.ok {
+  background: color-mix(in srgb, #2e9e5b 20%, transparent);
+}
+
+.cal-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.cal-warn {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #d9534f;
+}
+
+.cal-howto {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.cal-files li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cal-files li > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.cal-files li > div span {
+  font-size: 12px;
+  opacity: 0.75;
+  overflow-wrap: anywhere;
+}
+
+.cal-ok {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #2e9e5b;
+}
+
+.cal .xp-grid input {
+  width: 100%;
+}

@@ -20,6 +20,14 @@ import type {
   Api,
   ConnectionInfo,
   ConnectionRequest,
+  CalibrationConfig,
+  CalibrationFile,
+  CalibrationState,
+  CalibrationStats,
+  ExperimentConfig,
+  ExperimentFile,
+  ExperimentState,
+  SavedExperiment,
   ManualEvent,
   ManualLink,
   ManualState,
@@ -536,6 +544,205 @@ export class MockApi implements Api {
   private clearTimers() {
     this.timers.forEach(clearTimeout);
     this.timers = [];
+  }
+
+  // ---------- eksperyment (symulacja: szukanie -> powrót na start, bez mapy) ----------
+
+  private experiment: ExperimentState = { id: null, title: '', kind: 'beta', status: 'idle', error: null, current: null, startedAt: null, runs: [] };
+  private experimentTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async experimentState(): Promise<ExperimentState> {
+    return { ...this.experiment, runs: this.experiment.runs.map((run) => ({ ...run })) };
+  }
+
+  async startExperiment(config: ExperimentConfig): Promise<ExperimentState> {
+    if (this.experiment.status === 'running') throw new Error('Eksperyment już trwa.');
+    if (this.status.running) throw new Error('Trwa misja — zakończ ją przed eksperymentem.');
+    const plan: number[] = [];
+    for (let r = 0; r < config.repeats; r += 1) {
+      const block = [...config.values];
+      if (config.shuffle) block.sort(() => Math.random() - 0.5);
+      plan.push(...block);
+    }
+    const now = new Date();
+    this.experiment = {
+      id: now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-'),
+      title: config.title,
+      kind: config.kind,
+      status: 'running',
+      error: null,
+      current: null,
+      startedAt: now.toISOString(),
+      runs: plan.map((value, k) => ({
+        index: k + 1,
+        value,
+        beta: config.kind === 'beta' ? value : config.beta,
+        vMax: config.kind === 'speed' ? value : config.speed,
+        status: 'pending',
+        outcome: null,
+        tFoundS: null,
+        durationS: null,
+        pathLengthM: null,
+        verifyTargets: null,
+        returnedHome: null,
+        returnS: null,
+        homeErrorM: null,
+        error: null,
+        hasMaps: false,
+      })),
+    };
+    this.runMockExperiment(0, config);
+    return this.experimentState();
+  }
+
+  async stopExperiment(): Promise<void> {
+    if (this.experiment.status !== 'running') throw new Error('Żaden eksperyment nie trwa.');
+    if (this.experimentTimer) clearTimeout(this.experimentTimer);
+    this.experimentTimer = null;
+    this.experiment.runs.forEach((run) => {
+      if (run.status === 'running') Object.assign(run, { status: 'done', outcome: 'stopped' });
+      else if (run.status === 'pending') run.status = 'skipped';
+    });
+    this.experiment = { ...this.experiment, status: 'stopped', current: null };
+    this.setStatus({ ...idleStatus(), status: 'stopped' });
+  }
+
+  async experimentFiles(): Promise<ExperimentFile[]> {
+    return [];
+  }
+
+  async experimentRuns(id: string): Promise<SavedExperiment> {
+    if (id !== this.experiment.id) throw new Error('Mock pamięta tylko bieżący eksperyment.');
+    const { title, kind, runs } = await this.experimentState();
+    return { id, title, kind, runs };
+  }
+
+  experimentCsvUrl(): null {
+    return null;
+  }
+
+  experimentRunImageUrl(): null {
+    return null;
+  }
+
+  // ---------- kalibracja detektora (symulacja: rosnące pokrycie, ~1% fałszywych alarmów) ----------
+
+  private calibration: CalibrationState = {
+    active: false, id: null, title: '', scenario: null, startedAt: null, lastCycleAgeS: null, error: null, object: null, stats: null, last: null,
+  };
+  private calibrationTimer: ReturnType<typeof setInterval> | null = null;
+  private calibrationFilesList: CalibrationFile[] = [];
+
+  async calibrationState(): Promise<CalibrationState> {
+    return structuredClone(this.calibration);
+  }
+
+  async startCalibration(config: CalibrationConfig): Promise<CalibrationState> {
+    if (this.calibration.active) throw new Error('Nagrywanie już trwa.');
+    const rEdges = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, null];
+    const aEdges = [0, 0.3333, 0.6667, null];
+    const zeros = () => rEdges.slice(0, -1).map(() => aEdges.slice(0, -1).map(() => 0));
+    const object = config.scenario === 'object' ? { looks: zeros(), hits: zeros(), cellLooks: 0, cellHits: 0 } : null;
+    const stats: CalibrationStats = { cycles: 0, rows: 0, hits: 0, cells: 0, coverage: { rEdges, aEdges, looks: zeros(), hits: zeros() }, object };
+    const now = new Date();
+    this.calibration = {
+      ...this.calibration,
+      active: true,
+      id: now.toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-'),
+      title: config.title,
+      scenario: config.scenario,
+      startedAt: now.toISOString(),
+      lastCycleAgeS: null,
+      error: null,
+      stats,
+    };
+    this.calibrationTimer = setInterval(() => {
+      const st = this.calibration.stats;
+      if (!st || !(this.status.running || this.manual.status === 'running')) return; // dane płyną tylko w sesji z kamerami
+      st.cycles += 1;
+      st.coverage.looks.forEach((row, i) =>
+        row.forEach((_, j) => {
+          const looks = Math.round(Math.random() * 60 * Math.exp(-i / 4));
+          const hits = Math.random() < looks * 0.01 ? 1 : 0;
+          st.coverage.looks[i][j] += looks;
+          st.coverage.hits[i][j] += hits;
+          st.rows += looks;
+          st.hits += hits;
+        }),
+      );
+      st.cells = Math.min(4000, st.cells + 25);
+      if (st.object) {
+        if (!this.calibration.object) this.calibration.object = { xy: [[3.4, 1.0]], cycle: st.cycles, frontOffsetM: 0.42 };
+        const i = Math.floor(Math.random() * 7);
+        const j = Math.floor(Math.random() * 3);
+        const hit = Math.random() < Math.max(0, 0.9 - i * 0.2) ? 1 : 0;
+        st.object.looks[i][j] += 1;
+        st.object.hits[i][j] += hit;
+        st.object.cellLooks += 2;
+        st.object.cellHits += 2 * hit;
+      }
+      this.calibration.lastCycleAgeS = 0.4;
+    }, 1000);
+    return this.calibrationState();
+  }
+
+  async stopCalibration(): Promise<void> {
+    if (!this.calibration.active) throw new Error('Nagrywanie nie trwa.');
+    if (this.calibrationTimer) clearInterval(this.calibrationTimer);
+    this.calibrationTimer = null;
+    const { id, title, scenario, stats } = this.calibration;
+    if (id && stats) {
+      this.calibrationFilesList.unshift({
+        id, title, scenario: scenario ?? 'no_object', rows: stats.rows, cycles: stats.cycles, hits: stats.hits,
+        object: stats.object, hasObjectCsv: Boolean(stats.object),
+        sizeKb: Math.round(stats.rows * 0.12), modified: new Date().toISOString(),
+      });
+    }
+    this.calibration = {
+      ...this.calibration,
+      active: false, id: null, title: '', scenario: null, startedAt: null, lastCycleAgeS: null, object: null, stats: null,
+      last: id && stats ? { id, title, ...stats } : this.calibration.last,
+    };
+  }
+
+  async calibrationFiles(): Promise<CalibrationFile[]> {
+    return this.calibrationFilesList.map((f) => ({ ...f }));
+  }
+
+  calibrationFileUrl(): null {
+    return null;
+  }
+
+  /** Przejazd k: ~4 s szukania (czas „znalezienia” krótszy dla większej beta) + ~2 s powrotu. */
+  private runMockExperiment(k: number, config: ExperimentConfig) {
+    const runs = this.experiment.runs;
+    if (k >= runs.length) {
+      this.experiment = { ...this.experiment, status: 'finished', current: null };
+      this.setStatus({ ...idleStatus(), status: 'finished' });
+      return;
+    }
+    const run = runs[k];
+    const factor = speed();
+    run.status = 'running';
+    this.experiment = { ...this.experiment, current: k };
+    this.setStatus({ ...idleStatus(), status: 'running', running: true, phase: 'search' });
+    this.experimentTimer = setTimeout(() => {
+      const found = Math.random() > 0.15;
+      const tFound = Math.round((240 - 120 * (run.beta ?? 0.5) - 150 * (run.vMax ?? 0.3) + Math.random() * 90) * 10) / 10;
+      Object.assign(run, {
+        outcome: found ? 'found' : 'timeout',
+        tFoundS: found ? tFound : null,
+        durationS: found ? tFound : config.timeLimitS,
+        pathLengthM: Math.round(tFound * 0.25 * 10) / 10,
+        verifyTargets: Math.floor(Math.random() * 3),
+      });
+      this.setStatus({ ...idleStatus(), status: 'running', running: true, phase: 'homing' });
+      this.experimentTimer = setTimeout(() => {
+        Object.assign(run, { status: 'done', returnedHome: true, returnS: 35, homeErrorM: Math.round(Math.random() * 12) / 100 });
+        this.setStatus({ ...idleStatus(), status: 'finished' });
+        this.experimentTimer = setTimeout(() => this.runMockExperiment(k + 1, config), (config.pauseS * 1000) / factor);
+      }, 2000 / factor);
+    }, 4000 / factor);
   }
 }
 

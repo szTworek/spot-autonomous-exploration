@@ -135,6 +135,7 @@ class ExplorationManager:
             "search": snapshot.search if snapshot is not None else None,  # tryb EXPLORE/VERIFY/FOUND + cel
             "message": snapshot.message if snapshot is not None else None,
             "speed": getattr(engine, "speed", engine.params.v_max),  # max prędkość liniowa [m/s]
+            "phase": getattr(engine, "phase", None),  # search / homing (powrót na start w eksperymencie)
         }
 
     def get_latest_snapshot(self) -> Optional[MapSnapshot]:
@@ -162,6 +163,21 @@ class ExplorationManager:
         """Bieżący / ostatni silnik (np. do komend trybu manualnego z szukaniem)."""
         with self._lock:
             return self._engine
+
+    def wait(self, timeout: float) -> bool:
+        """Czeka na koniec wątku bieżącej sesji; True = sesja zakończona (albo jej nie ma)."""
+        with self._lock:
+            thread = self._thread
+        if thread is None:
+            return True
+        thread.join(timeout=timeout)
+        return not thread.is_alive()
+
+    def last_run_result(self) -> Optional[dict]:
+        """Wiersz dziennika ostatniej zakończonej misji (ExplorationEngine.run_result); mock go nie ma."""
+        with self._lock:
+            engine = self._engine
+        return getattr(engine, "run_result", None) if engine is not None else None
 
     def get_capture(self) -> Optional[Any]:
         """Zrzut kamer z końca bieżącej / ostatniej misji (MissionCapture) albo None."""

@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { api, IS_MOCK } from './api';
 import { MISSION_SPEED, type ReferenceImage, type Snapshot, type StatusInfo } from './api/types';
 import { MISSION_SPEED_KEY, loadNumber } from './components/Console';
+import { Calibration } from './screens/Calibration';
 import { Connect } from './screens/Connect';
+import { Experiments } from './screens/Experiments';
 import { Manual } from './screens/Manual';
 import { MaskEditor } from './screens/MaskEditor';
 import { Mission } from './screens/Mission';
@@ -11,7 +13,7 @@ import { Photos } from './screens/Photos';
 import { Result, type Outcome, type ResultAction } from './screens/Result';
 import { Start } from './screens/Start';
 
-type Screen = 'connect' | 'start' | 'photos' | 'editor' | 'mission' | 'result' | 'manual';
+type Screen = 'connect' | 'start' | 'photos' | 'editor' | 'mission' | 'result' | 'manual' | 'experiments' | 'calibration';
 
 /** Po co są zdjęcia przedmiotu: misja autonomiczna albo tryb manualny z szukaniem. */
 type PhotosFor = 'mission' | 'manual';
@@ -175,6 +177,14 @@ export default function App() {
             setPhotosFor('mission');
             setScreen('photos');
           }}
+          onExperiments={() => {
+            setNotice(null);
+            setScreen('experiments');
+          }}
+          onCalibration={() => {
+            setNotice(null);
+            setScreen('calibration');
+          }}
           onManual={(search) => {
             setNotice(null);
             setManualSearch(search);
@@ -229,6 +239,12 @@ export default function App() {
           }}
         />
       );
+      break;
+    case 'experiments':
+      content = <Experiments linkUp={linkUp} status={status} onBack={() => setScreen('start')} />;
+      break;
+    case 'calibration':
+      content = <Calibration linkUp={linkUp} status={status} onBack={() => setScreen('start')} />;
       break;
     case 'editor':
       content = editing ? <MaskEditor reference={editing} onClose={() => setScreen('photos')} /> : null;

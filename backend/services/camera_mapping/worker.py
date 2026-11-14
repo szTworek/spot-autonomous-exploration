@@ -21,6 +21,7 @@ from bosdyn.client.frame_helpers import GROUND_PLANE_FRAME_NAME, ODOM_FRAME_NAME
 
 from services.autonomous_exploration.cell_constants import FREE, OCCUPIED, UNKNOWN
 
+from .calibration_log import calibration_recorder
 from .layers import OBSTACLE_MAX_HEIGHT_M, ColourLayer, MatchStats, ProbabilityLayer, match_metric
 from .projection import GridSpec, ViewProjection, pixel_ray_odom, project_pixel, project_view
 from .search_belief import DetectorModel, SearchBelief, pixel_angle_ratio
@@ -214,6 +215,8 @@ class CameraMappingWorker(threading.Thread):
         per_camera: dict[str, dict] = {}
         rows_parts, cols_parts, z_parts, rgb_parts, p_parts = [], [], [], [], []
         depth_parts, angle_parts = [], []  # jakość widoku pikseli dla modelu czujnika mapy przeszukania
+        recording = calibration_recorder.is_active() and self._probability_model is not None
+        calibration_views: list[dict] = []  # piksele per kamera dla nagrania kalibracji (calibration_log.py)
         inference_s = 0.0
         for view in views:
             projection = project_view(view, self.grid, self.config.min_depth, self.config.max_depth)
@@ -243,6 +246,20 @@ class CameraMappingWorker(threading.Thread):
                 p_parts.append(pixel_probability[projection.v[keep], projection.u[keep]])
                 depth_parts.append(view.depth_m[projection.v[keep], projection.u[keep]])
                 angle_parts.append(pixel_angle_ratio(projection.u[keep], view.cx, view.fx, view.shape[1]))
+                if recording:
+                    calibration_views.append(
+                        {
+                            "source": view.source,
+                            "rows": rows_parts[-1],
+                            "cols": cols_parts[-1],
+                            "p": p_parts[-1],
+                            "depth": depth_parts[-1],
+                            "angle": angle_parts[-1],
+                            "height": z_parts[-1] - floor_z if floor_z is not None else None,
+                            "view": view,
+                            "probability": pixel_probability,
+                        }
+                    )
                 per_camera[view.source]["max_probability"] = round(float(pixel_probability.max()), 3)
 
         rows = np.concatenate(rows_parts) if rows_parts else np.zeros(0, dtype=np.int64)
@@ -270,6 +287,15 @@ class CameraMappingWorker(threading.Thread):
                 robot_xy,
             )
             search_log_odds, search_hits = self._belief.copy_state()
+        if recording:
+            calibration_recorder.record_cycle(
+                calibration_views,
+                self.grid,
+                cell_map,
+                views[0].odom_T_body if views else None,
+                self.config.detector_model,
+                floor_z,
+            )
         match = None
         if cell_map is not None and floor_z is not None and rows.size:
             match = match_metric(rows, cols, z - floor_z, cell_map)

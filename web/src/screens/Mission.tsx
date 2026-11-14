@@ -12,9 +12,8 @@ import {
   LiveCam,
   MISSION_SPEED_KEY,
   MapSwitch,
-  MapView,
+  MapZoneView,
   ProbCam,
-  ProbMapView,
   SpeedSlider,
   SplitBody,
   StopButton,
@@ -24,12 +23,14 @@ import {
   ViewTile,
   Zone,
   isCamView,
+  isMapView,
   useConsoleKeys,
   useNow,
   useStoredNumber,
   useViewSlots,
   viewToward,
   type CamView,
+  type MapViewKey,
   type Tone,
 } from '../components/Console';
 import { CAMERAS } from '../components/ui';
@@ -63,7 +64,7 @@ export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) 
   // Dwie strefy: mapy (lewa połowa, przełącznik mapa / prawdopodobieństwo) i kamery (prawa połowa,
   // duża kamera + Lewa · Tył · Prawa). Zamiana widoków działa tylko w obrębie strefy.
   const { main: bigCam, slots: smallCams, select: selectCam } = useViewSlots('front', ['left', 'back', 'right']);
-  const [mapView, setMapView] = useState<'map' | 'prob'>('map');
+  const [mapView, setMapView] = useState<MapViewKey>('map');
   const [layer, setLayer] = useState<'photo' | 'prob'>('photo');
   const [speed, setSpeed] = useStoredNumber(MISSION_SPEED_KEY, MISSION_SPEED.initial, MISSION_SPEED.min, MISSION_SPEED.max);
   const [stopping, setStopping] = useState(false);
@@ -111,7 +112,7 @@ export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) 
   useConsoleKeys({
     onStop: stop,
     onView: (view) => {
-      if (view === 'map' || (view === 'prob' && vision)) setMapView(view);
+      if (view === 'map' || (isMapView(view) && vision)) setMapView(view);
       else if (isCamView(view)) selectCam(view);
     },
     onSpeed: step,
@@ -192,9 +193,9 @@ export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) 
 
       <SplitBody>
         <Column>
-          <Zone kind="maps" title="Mapy" hint={vision ? 'mapa lub prawdopodobieństwo' : message} keys={vision ? '5 · 6' : '5'}>
+          <Zone kind="maps" title="Mapy" hint={vision ? 'mapa, prawdopodobieństwo lub obie' : message} keys={vision ? '5 · 6 · 7' : '5'}>
             <ViewTile view={mapView} main tools={vision ? <MapSwitch value={mapView} onChange={setMapView} /> : null} overlay={alert}>
-              {mapView === 'map' ? <MapView snapshot={snapshot} variant="live" legend /> : <ProbMapView />}
+              <MapZoneView view={mapView} snapshot={snapshot} variant="live" />
             </ViewTile>
           </Zone>
         </Column>

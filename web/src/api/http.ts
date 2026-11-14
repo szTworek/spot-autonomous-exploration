@@ -3,9 +3,19 @@
 import { decodeGrid } from '../lib/grid';
 import type {
   Api,
+  CalibrationConfig,
+  CalibrationFile,
+  CalibrationObjectStats,
+  CalibrationState,
+  CalibrationStats,
   CameraSource,
   ConnectionInfo,
   ConnectionRequest,
+  ExperimentConfig,
+  ExperimentFile,
+  ExperimentKind,
+  ExperimentRun,
+  ExperimentState,
   ManualEvent,
   ManualLink,
   ManualState,
@@ -15,6 +25,7 @@ import type {
   MissionStatus,
   Point,
   ReferenceImage,
+  SavedExperiment,
   SearchInfo,
   Snapshot,
   StatusInfo,
@@ -66,6 +77,47 @@ function parseStatus(data: any): StatusInfo {
     search: parseSearch(data.search),
     blindCameras: Array.isArray(data.blind_cameras) ? data.blind_cameras : [],
     visionAvailable: data.vision === 'on',
+    phase: data.phase === 'search' || data.phase === 'homing' ? data.phase : null,
+  };
+}
+
+const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseRuns(list: any): ExperimentRun[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (Array.isArray(list) ? list : []).map((r: any) => ({
+    index: Number(r.index),
+    value: Number(r.value ?? r.beta),
+    beta: num(r.beta),
+    vMax: num(r.v_max),
+    status: r.status,
+    outcome: r.outcome ?? null,
+    tFoundS: num(r.t_found_s),
+    durationS: num(r.duration_s),
+    pathLengthM: num(r.path_length_m),
+    verifyTargets: num(r.verify_targets),
+    returnedHome: typeof r.returned_home === 'boolean' ? r.returned_home : null,
+    returnS: num(r.return_s),
+    homeErrorM: num(r.home_error_m),
+    error: r.error ?? null,
+    hasMaps: Boolean(r.has_maps),
+  }));
+}
+
+const parseKind = (value: unknown): ExperimentKind => (value === 'speed' ? 'speed' : 'beta');
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseExperiment(data: any): ExperimentState {
+  return {
+    id: data.id ?? null,
+    title: data.title ?? '',
+    kind: parseKind(data.kind),
+    status: data.status ?? 'idle',
+    error: data.error ?? null,
+    current: typeof data.current === 'number' ? data.current : null,
+    startedAt: data.started_at ?? null,
+    runs: parseRuns(data.runs),
   };
 }
 
@@ -108,6 +160,55 @@ function wsUrl(path: string): string {
 }
 
 const enc = encodeURIComponent;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseObjectStats(data: any): CalibrationObjectStats | null {
+  if (!data || typeof data !== 'object') return null;
+  return {
+    looks: Array.isArray(data.looks) ? data.looks : [],
+    hits: Array.isArray(data.hits) ? data.hits : [],
+    cellLooks: Number(data.cell_looks ?? 0),
+    cellHits: Number(data.cell_hits ?? 0),
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseCalibrationStats(data: any): CalibrationStats | null {
+  if (!data || typeof data !== 'object') return null;
+  return {
+    object: parseObjectStats(data.object),
+    cycles: Number(data.cycles ?? 0),
+    rows: Number(data.rows ?? 0),
+    hits: Number(data.hits ?? 0),
+    cells: Number(data.cells ?? 0),
+    coverage: {
+      rEdges: Array.isArray(data.r_edges) ? data.r_edges : [],
+      aEdges: Array.isArray(data.a_edges) ? data.a_edges : [],
+      looks: Array.isArray(data.looks) ? data.looks : [],
+      hits: Array.isArray(data.bin_hits) ? data.bin_hits : [],
+    },
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseCalibration(data: any): CalibrationState {
+  const last = data.last ? parseCalibrationStats(data.last) : null;
+  return {
+    active: Boolean(data.active),
+    id: data.id ?? null,
+    title: data.title ?? '',
+    scenario: data.scenario === 'object' || data.scenario === 'no_object' ? data.scenario : null,
+    startedAt: data.started_at ?? null,
+    lastCycleAgeS: num(data.last_cycle_age_s),
+    error: data.error ?? null,
+    object:
+      data.object && Array.isArray(data.object.xy)
+        ? { xy: data.object.xy, cycle: Number(data.object.cycle ?? 0), frontOffsetM: num(data.object.body_front_offset_m) }
+        : null,
+    stats: parseCalibrationStats(data.stats),
+    last: last && data.last ? { id: String(data.last.id), title: data.last.title ?? '', ...last } : null,
+  };
+}
 
 /** Ile WebSocket podglądu kamer zostaje otwarty bez subskrybentów [ms] — przełączenie widoku
  *  (odmontowanie i zamontowanie kafelków) nie zrywa wtedy połączenia. */
@@ -360,6 +461,90 @@ export class HttpApi implements Api {
       probabilityImages[source] = withProbability.includes(source) ? `${url}&layer=probability` : null;
     }
     return { found: Boolean(data.found), objectCamera: data.object_camera ?? null, images, probabilityImages };
+  }
+
+  async experimentState(): Promise<ExperimentState> {
+    return parseExperiment(await (await request('/experiments/state')).json());
+  }
+
+  async startExperiment(config: ExperimentConfig): Promise<ExperimentState> {
+    const response = await postJson('/experiments/start', {
+      title: config.title,
+      kind: config.kind,
+      values: config.values,
+      beta: config.beta,
+      v_max: config.kind === 'beta' ? config.speed : null,
+      repeats: config.repeats,
+      shuffle: config.shuffle,
+      time_limit_s: config.timeLimitS,
+      pause_s: config.pauseS,
+    });
+    return parseExperiment(await response.json());
+  }
+
+  async stopExperiment(): Promise<void> {
+    await request('/experiments/stop', { method: 'POST' });
+  }
+
+  async experimentFiles(): Promise<ExperimentFile[]> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const list: any[] = await (await request('/experiments/files')).json();
+    return list.map((f) => ({ id: f.id, title: f.title ?? '', kind: parseKind(f.kind), rows: Number(f.rows), modified: f.modified }));
+  }
+
+  async experimentRuns(id: string): Promise<SavedExperiment> {
+    const data = await (await request(`/experiments/${enc(id)}/runs`)).json();
+    return { id: data.id, title: data.title ?? '', kind: parseKind(data.kind), runs: parseRuns(data.runs) };
+  }
+
+  experimentCsvUrl(id: string): string {
+    return `${BASE}/experiments/${enc(id)}.csv`;
+  }
+
+  experimentRunImageUrl(id: string, index: number, layer: 'map' | 'belief'): string {
+    return `${BASE}/experiments/${enc(id)}/runs/${index}/${layer}.png`;
+  }
+
+  async calibrationState(): Promise<CalibrationState> {
+    return parseCalibration(await (await request('/calibration/state')).json());
+  }
+
+  async startCalibration(config: CalibrationConfig): Promise<CalibrationState> {
+    const object = config.scenario === 'object';
+    const response = await postJson('/calibration/start', {
+      title: config.title,
+      notes: config.notes,
+      scenario: config.scenario,
+      object_ahead_m: object ? config.objectAheadM : null,
+      object_lateral_m: object ? config.objectLateralM ?? 0 : 0,
+      object_size_m: object ? config.objectSizeM ?? 0.2 : 0.2,
+    });
+    return parseCalibration(await response.json());
+  }
+
+  async stopCalibration(): Promise<void> {
+    await request('/calibration/stop', { method: 'POST' });
+  }
+
+  async calibrationFiles(): Promise<CalibrationFile[]> {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const list: any[] = await (await request('/calibration/files')).json();
+    return list.map((f) => ({
+      id: f.id,
+      title: f.title ?? '',
+      scenario: f.scenario === 'object' ? 'object' : 'no_object',
+      rows: num(f.rows),
+      cycles: num(f.cycles),
+      hits: num(f.hits),
+      object: parseObjectStats(f.object),
+      hasObjectCsv: Boolean(f.has_object_csv),
+      sizeKb: Number(f.size_kb ?? 0),
+      modified: f.modified,
+    }));
+  }
+
+  calibrationFileUrl(id: string, kind: 'csv' | 'object' | 'json'): string {
+    return kind === 'object' ? `${BASE}/calibration/${enc(id)}/object.csv` : `${BASE}/calibration/${enc(id)}.${kind}`;
   }
 
   subscribeCamera(source: CameraSource, listener: (frame: Blob | null) => void): () => void {

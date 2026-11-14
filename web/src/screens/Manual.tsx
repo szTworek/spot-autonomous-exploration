@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { api } from '../api';
 import type { ManualLink, ManualState, SearchInfo, Snapshot, Velocity } from '../api/types';
@@ -12,10 +12,9 @@ import {
   LiveCam,
   MANUAL_SPEED_KEY,
   MapSwitch,
-  MapView,
+  MapZoneView,
   Panel,
   ProbCam,
-  ProbMapView,
   SpeedSlider,
   SplitBody,
   StopButton,
@@ -24,10 +23,12 @@ import {
   ViewTile,
   Zone,
   isCamView,
+  isMapView,
   useConsoleKeys,
   useStoredNumber,
   useViewSlots,
   type CamView,
+  type MapViewKey,
   type Tone,
 } from '../components/Console';
 import { Joystick, type Stick } from '../components/Joystick';
@@ -91,8 +92,11 @@ export function Manual({
   search,
   onExit,
   onFinished,
+  aside = null,
 }: {
   search: boolean;
+  /** Dodatkowy panel w prawej kolumnie nad sterowaniem (np. stan nagrania kalibracji). */
+  aside?: ReactNode;
   /** Powrót na ekran startowy; notice = krótki komunikat (np. czas zakończonej sesji). */
   onExit: (notice?: string) => void;
   onFinished: (summary: ManualSummary) => void;
@@ -103,7 +107,7 @@ export function Manual({
   const [error, setError] = useState<string | null>(null);
   // Dwie strefy: kamery (lewa połowa — przy sterowaniu najważniejsze) i mapy z przełącznikiem (prawa, tylko z szukaniem).
   const { main: bigCam, slots: smallCams, select: selectCam } = useViewSlots('front', ['left', 'back', 'right']);
-  const [mapView, setMapView] = useState<'map' | 'prob'>('map');
+  const [mapView, setMapView] = useState<MapViewKey>('map');
   const [layer, setLayer] = useState<'photo' | 'prob'>('photo');
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [factor, setFactor] = useStoredNumber(MANUAL_SPEED_KEY, FACTOR.initial, FACTOR.min, FACTOR.max);
@@ -244,7 +248,7 @@ export function Manual({
   useConsoleKeys({
     onStop: failed || state.status === 'stopped' ? undefined : stop,
     onView: (view) => {
-      if (view === 'map' || view === 'prob') {
+      if (isMapView(view)) {
         if (search) setMapView(view);
       } else if (isCamView(view)) selectCam(view);
     },
@@ -331,12 +335,13 @@ export function Manual({
         </Column>
         <Column>
           {search ? (
-            <Zone kind="maps" title="Mapy" hint="mapa lub prawdopodobieństwo" keys="5 · 6" flex={1.5}>
+            <Zone kind="maps" title="Mapy" hint="mapa, prawdopodobieństwo lub obie" keys="5 · 6 · 7" flex={1.5}>
               <ViewTile view={mapView} main tools={<MapSwitch value={mapView} onChange={setMapView} />}>
-                {mapView === 'map' ? <MapView snapshot={snapshot} variant="live" legend /> : <ProbMapView />}
+                <MapZoneView view={mapView} snapshot={snapshot} variant="live" />
               </ViewTile>
             </Zone>
           ) : null}
+          {aside}
             <Panel title="Sterowanie">
               <div className="cctl">
                 <Joystick disabled={!ready} onChange={(s) => (stick.current = s)} />
