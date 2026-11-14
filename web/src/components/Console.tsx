@@ -421,24 +421,24 @@ export function MapView({ snapshot, variant, legend }: { snapshot: Snapshot | nu
   return (
     <>
       <div className="cv-map">
-        <MapCanvas snapshot={snapshot} variant={variant} dark />
+        <MapCanvas snapshot={snapshot} variant={variant} />
       </div>
       {legend ? (
         <span className="cv-legend">
           <span>
-            <i style={{ background: '#38424a' }} />
+            <i style={{ background: '#f8f9f7' }} />
             wolne
           </span>
           <span>
-            <i style={{ background: '#e9eef2' }} />
+            <i style={{ background: '#2b3036' }} />
             przeszkoda
           </span>
           <span>
-            <i style={{ background: '#12171b', boxShadow: 'inset 0 0 0 1px #39424a' }} />
+            <i style={{ background: '#c3c9ce' }} />
             nieznane
           </span>
           <span>
-            <i style={{ background: '#4d8dff' }} />
+            <i style={{ background: '#1f5fd1' }} />
             trasa
           </span>
         </span>
