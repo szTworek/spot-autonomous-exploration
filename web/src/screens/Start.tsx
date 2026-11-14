@@ -1,6 +1,16 @@
 import { Bar } from '../components/ui';
 
-export function Start({ hostname, linkUp, onNext }: { hostname: string; linkUp: boolean; onNext: () => void }) {
+export function Start({
+  hostname,
+  linkUp,
+  onNext,
+  onManual,
+}: {
+  hostname: string;
+  linkUp: boolean;
+  onNext: () => void;
+  onManual: () => void;
+}) {
   return (
     <div className="screen">
       <Bar title="Spot" />
@@ -22,6 +32,9 @@ export function Start({ hostname, linkUp, onNext }: { hostname: string; linkUp: 
       <footer className="foot narrow">
         <button type="button" className="btn btn-primary" onClick={onNext}>
           Prześlij zdjęcia i rozpocznij poszukiwania
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onManual}>
+          Tryb manualny — steruj Spotem
         </button>
       </footer>
     </div>

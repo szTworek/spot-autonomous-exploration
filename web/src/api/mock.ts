@@ -5,7 +5,8 @@
  * - zdjęcia i maski: w pamięci przeglądarki; zdjęcia demo (public/mock/demo, z notebooka Colab) dostają
  *   prawdziwe maski SAM rozpoznane po rozmiarze pliku, inne — prostą segmentację po kolorze (lib/segment.ts),
  * - zdjęcie znalezionego przedmiotu: public/mock/demo/found.jpg (mapa cieplna modelu Alberta), jeśli jest,
- * - połączenie, budowa modelu: tylko opóźnienia, jak w prawdziwym backendzie.
+ * - połączenie, budowa modelu: tylko opóźnienia, jak w prawdziwym backendzie,
+ * - tryb manualny: udawane wstawanie, komendy tylko odbijane w stanie (kamery = placeholdery).
  * Tempo odtwarzania można zmienić parametrem ?speed=2 w adresie.
  */
 
@@ -16,6 +17,9 @@ import type {
   Api,
   ConnectionInfo,
   ConnectionRequest,
+  ManualEvent,
+  ManualLink,
+  ManualState,
   MaskPoint,
   MissionStatus,
   Point,
@@ -24,6 +28,7 @@ import type {
   Snapshot,
   StatusInfo,
   StreamEvent,
+  Velocity,
 } from './types';
 
 type SessionFrame = {
@@ -63,6 +68,9 @@ const DEMO_BASE = `${import.meta.env.BASE_URL}mock/demo/`;
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const CONNECTING_MS = 3500; // połączenie, włączenie silników i wstawanie Spota
+const MANUAL_CONNECTING_MS = 1500;
+const MANUAL_DEADMAN_MS = 500; // jak deadman_s w backendzie
+const MANUAL_LIMITS: Velocity = { vx: 0.5, vy: 0.4, rot: 0.8 };
 
 function speed(): number {
   const value = Number(new URLSearchParams(location.search).get('speed'));
@@ -80,6 +88,10 @@ export class MockApi implements Api {
   private status: StatusInfo = idleStatus();
   private nameCounter = 0;
   private demo: Promise<DemoManifest | null> | null = null;
+  private manual: ManualState = idleManual();
+  private manualListeners = new Set<(event: ManualEvent) => void>();
+  private manualTimer: ReturnType<typeof setTimeout> | null = null;
+  private manualCommand: { velocity: Velocity; at: number } | null = null;
 
   async getConnection(): Promise<ConnectionInfo> {
     return { ...this.connection };
@@ -154,6 +166,65 @@ export class MockApi implements Api {
     await wait(3500);
   }
 
+  async startManual(): Promise<void> {
+    if (this.status.running) throw new Error('Trwa misja poszukiwania — zatrzymaj ją przed trybem manualnym.');
+    if (this.manual.running) throw new Error('Tryb manualny już działa.');
+    await wait(200);
+    this.setManual({ ...idleManual(), status: 'connecting', running: true, limits: MANUAL_LIMITS });
+    this.manualTimer = setTimeout(() => {
+      this.setManual({ ...this.manual, status: 'running', velocity: { vx: 0, vy: 0, rot: 0 } });
+    }, MANUAL_CONNECTING_MS);
+  }
+
+  async stopManual(): Promise<void> {
+    if (!this.manual.running) throw new Error('Tryb manualny nie działa.');
+    if (this.manualTimer) clearTimeout(this.manualTimer);
+    await wait(400);
+    this.manualCommand = null;
+    this.setManual({ ...this.manual, status: 'stopped', running: false, velocity: null });
+  }
+
+  openManual(listener: (event: ManualEvent) => void): ManualLink {
+    this.manualListeners.add(listener);
+    setTimeout(() => {
+      listener({ type: 'link', connected: true });
+      listener({ type: 'status', state: this.manual });
+    }, 0);
+    // Stan z „robota” co 200 ms, jak w backendzie: komenda starsza niż deadman wraca do zera.
+    const ticker = setInterval(() => {
+      if (this.manual.status !== 'running') return;
+      const cmd = this.manualCommand;
+      const live = cmd && Date.now() - cmd.at <= MANUAL_DEADMAN_MS ? cmd.velocity : { vx: 0, vy: 0, rot: 0 };
+      listener({
+        type: 'status',
+        state: {
+          ...this.manual,
+          velocity: { vx: live.vx * MANUAL_LIMITS.vx, vy: live.vy * MANUAL_LIMITS.vy, rot: live.rot * MANUAL_LIMITS.rot },
+        },
+      });
+    }, 200);
+    return {
+      send: (velocity) => {
+        if (this.manual.status !== 'running') return;
+        const clamp = (v: number) => Math.max(-1, Math.min(1, v));
+        this.manualCommand = {
+          velocity: { vx: clamp(velocity.vx), vy: clamp(velocity.vy), rot: clamp(velocity.rot) },
+          at: Date.now(),
+        };
+      },
+      close: () => {
+        clearInterval(ticker);
+        this.manualListeners.delete(listener);
+        this.manualCommand = null;
+      },
+    };
+  }
+
+  private setManual(state: ManualState) {
+    this.manual = state;
+    this.manualListeners.forEach((listener) => listener({ type: 'status', state }));
+  }
+
   cameraUrl(): null {
     return null;
   }
@@ -185,6 +256,7 @@ export class MockApi implements Api {
 
   async startMission(): Promise<void> {
     if (this.status.running) throw new Error('Misja już trwa.');
+    if (this.manual.running) throw new Error('Działa tryb manualny — zakończ go przed misją poszukiwania.');
     const session = await this.loadSession();
     this.clearTimers();
     this.setStatus({ ...idleStatus(), status: 'connecting', running: true });
@@ -273,6 +345,10 @@ export class MockApi implements Api {
     this.timers.forEach(clearTimeout);
     this.timers = [];
   }
+}
+
+function idleManual(): ManualState {
+  return { status: 'idle', running: false, error: null, velocity: null, limits: null };
 }
 
 function idleStatus(): StatusInfo {

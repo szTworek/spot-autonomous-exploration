@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from config import get_settings
 from services.autonomous_exploration.manager import manager
+from services.manual_control.manager import manual_manager
 
 LOGGER = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ async def set_connection(req: ConnectionRequest) -> dict:
     password = req.password or settings.spot_password
     if not (hostname and username and password):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Podaj adres robota, użytkownika i hasło.")
-    if manager.is_running():
+    if manager.is_running() or manual_manager.is_running():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Nie można zmienić połączenia w trakcie misji.")
 
     if not settings.is_mock:  # w trybie mock backend nie łączy się z robotem

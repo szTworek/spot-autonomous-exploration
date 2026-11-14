@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from services.autonomous_exploration.manager import manager
+from services.manual_control.manager import manual_manager
 from services.camera_mapping.projection import ViewProjection
 from services.camera_mapping.render import (
     colour_layer_overlay,
@@ -168,11 +169,13 @@ async def camera_overlay(
 async def camera_live(source: str) -> StreamingResponse:
     """Podgląd na żywo (MJPEG: przeglądarka pokazuje go w <img> jak wideo) z wątku podglądu —
     same JPEG-i z robota, kilka klatek/s, niezależnie od wolniejszego cyklu mapowania."""
-    preview = manager.get_camera_preview()
+    # Podgląd daje eksploracja albo tryb manualny — bierzemy ten, który działa.
+    previews = [p for p in (manual_manager.get_camera_preview(), manager.get_camera_preview()) if p is not None]
+    preview = next((p for p in previews if p.is_alive()), previews[0] if previews else None)
     if preview is None or source not in preview.sources:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Brak podglądu tej kamery — uruchom eksplorację (camera_preview_hz > 0).",
+            detail="Brak podglądu tej kamery — uruchom eksplorację lub tryb manualny (camera_preview_hz > 0).",
         )
 
     async def frames():

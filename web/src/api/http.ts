@@ -6,6 +6,10 @@ import type {
   CameraSource,
   ConnectionInfo,
   ConnectionRequest,
+  ManualEvent,
+  ManualLink,
+  ManualState,
+  ManualStatus,
   MaskPoint,
   MissionStatus,
   Point,
@@ -14,6 +18,7 @@ import type {
   Snapshot,
   StatusInfo,
   StreamEvent,
+  Velocity,
 } from './types';
 
 const BASE = '/api';
@@ -83,7 +88,73 @@ function parseSnapshot(data: any): Snapshot | null {
   };
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseManual(data: any): ManualState {
+  return {
+    status: data.status as ManualStatus,
+    running: Boolean(data.running),
+    error: data.error ?? null,
+    velocity: data.velocity ?? null,
+    limits: data.limits ?? null,
+  };
+}
+
+function wsUrl(path: string): string {
+  const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${protocol}://${location.host}${BASE}${path}`;
+}
+
 const enc = encodeURIComponent;
+
+/** WebSocket /manual/control z ponownym łączeniem. Komendy wysłane bez połączenia przepadają —
+ *  i dobrze: backend bez komend zatrzymuje robota (deadman). */
+class HttpManualLink implements ManualLink {
+  private socket: WebSocket | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private attempt = 0;
+  private closed = false;
+
+  constructor(private listener: (event: ManualEvent) => void) {
+    this.open();
+  }
+
+  send(velocity: Velocity) {
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ type: 'velocity', ...velocity }));
+    }
+  }
+
+  close() {
+    this.closed = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.socket?.close();
+  }
+
+  private open() {
+    const socket = new WebSocket(wsUrl('/manual/control'));
+    this.socket = socket;
+    socket.onopen = () => {
+      this.attempt = 0;
+      this.listener({ type: 'link', connected: true });
+    };
+    socket.onmessage = (message) => {
+      try {
+        const data = JSON.parse(message.data);
+        if (data.type === 'status') this.listener({ type: 'status', state: parseManual(data) });
+      } catch {
+        // pomijamy uszkodzoną wiadomość
+      }
+    };
+    socket.onclose = () => {
+      this.socket = null;
+      if (this.closed) return;
+      this.listener({ type: 'link', connected: false });
+      const delay = Math.min(3000, 300 * 2 ** this.attempt);
+      this.attempt += 1;
+      this.timer = setTimeout(() => this.open(), delay);
+    };
+  }
+}
 
 export class HttpApi implements Api {
   readonly mode = 'prod' as const;
@@ -152,6 +223,18 @@ export class HttpApi implements Api {
     await request('/exploration/stop', { method: 'POST' });
   }
 
+  async startManual(): Promise<void> {
+    await postJson('/manual/start', {});
+  }
+
+  async stopManual(): Promise<void> {
+    await request('/manual/stop', { method: 'POST' });
+  }
+
+  openManual(listener: (event: ManualEvent) => void): ManualLink {
+    return new HttpManualLink(listener);
+  }
+
   async foundPhotoUrl(): Promise<null> {
     return null; // silnik nie zapisuje jeszcze klatki z chwili FOUND
   }
@@ -173,8 +256,7 @@ export class HttpApi implements Api {
   }
 
   private open() {
-    const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
-    const socket = new WebSocket(`${protocol}://${location.host}${BASE}/exploration/stream`);
+    const socket = new WebSocket(wsUrl('/exploration/stream'));
     this.socket = socket;
     socket.onopen = () => {
       this.attempt = 0;

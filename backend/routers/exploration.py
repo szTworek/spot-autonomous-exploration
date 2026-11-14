@@ -19,6 +19,7 @@ from services.autonomous_exploration.cell_constants import UNKNOWN
 from services.autonomous_exploration.degraded_mode import parse_blind_cameras
 from services.autonomous_exploration.params import ExplorationParams
 from services.camera_mapping.projection import GridSpec
+from services.manual_control.manager import manual_manager
 from services.camera_mapping.render import (
     belief_layer_overlay,
     colour_layer_overlay,
@@ -46,6 +47,11 @@ def _status_payload() -> dict:
 @router.post("/start")
 async def start_exploration(params: Optional[ExplorationParams] = None) -> dict:
     settings = get_settings()
+    if manual_manager.is_running():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Działa tryb manualny — zakończ go przed misją poszukiwania.",
+        )
     effective = params or ExplorationParams()
     if not settings.vision:
         # Bez vision nie liczymy P(obiekt) — wątek kamer mapuje tylko kolory.

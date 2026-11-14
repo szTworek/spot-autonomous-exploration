@@ -908,3 +908,321 @@ button {
     animation: none;
   }
 }
+
+/* ---------- tryb manualny ---------- */
+.screen.manual {
+  max-width: none;
+}
+
+.status-err {
+  background: #fbe4e2;
+  color: var(--stop);
+}
+
+.manual .tele {
+  gap: 12px;
+  font-size: 12.5px;
+}
+
+.manual-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+}
+
+.manual-view {
+  position: relative;
+  flex: 1 0 auto;
+  min-height: 210px;
+}
+
+.manual-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: none;
+}
+
+.manual-side > .spacer {
+  display: none;
+}
+
+/* Kamera: obraz obracany do pionu, więc rozmiar liczony od kontenera (container query units). */
+.feed {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #11161a;
+  container-type: size;
+}
+
+.feed-main {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+}
+
+.feed-thumb {
+  aspect-ratio: 1;
+}
+
+button.feed {
+  cursor: pointer;
+}
+
+button.feed:hover {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+button.feed:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.feed img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100cqw;
+  height: 100cqh;
+  object-fit: cover;
+  display: block;
+}
+
+.feed img.sideways {
+  width: 100cqh;
+  height: 100cqw;
+}
+
+.feed-main img {
+  object-fit: contain;
+}
+
+.feed-ph {
+  border: 1.5px dashed #b4bdc4;
+  background: repeating-linear-gradient(135deg, #e8ecef 0 8px, #e2e7ea 8px 16px);
+}
+
+.feed-ph-label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  color: var(--muted);
+  font: 400 10px var(--f-mono);
+  text-align: center;
+}
+
+.feed-main .feed-ph-label {
+  font-size: 13px;
+}
+
+.feed-cap {
+  position: absolute;
+  left: 6px;
+  bottom: 4px;
+  font: 400 10px var(--f-mono);
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.feed-main .feed-cap {
+  left: 10px;
+  bottom: 8px;
+  font-size: 12px;
+}
+
+.feed-ph .feed-cap {
+  display: none;
+}
+
+.feeds {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.pad {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+}
+
+/* Joystick */
+.joy {
+  --joy: 156px;
+  --travel: calc(var(--joy) * 0.31);
+  position: relative;
+  width: var(--joy);
+  height: var(--joy);
+  border-radius: 50%;
+  background: radial-gradient(circle, #f7f9fa 0 55%, var(--surface) 56%);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 2px 6px rgba(21, 26, 31, 0.08);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+
+.joy-on {
+  cursor: grabbing;
+}
+
+.joy-off {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.joy-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40%;
+  height: 40%;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 3px 8px rgba(31, 95, 209, 0.35);
+  transform: translate(calc(-50% + var(--jx, 0) * var(--travel)), calc(-50% + var(--jy, 0) * var(--travel)));
+  transition: transform 0.14s ease-out;
+  pointer-events: none;
+}
+
+.joy-on .joy-knob {
+  transition: none;
+}
+
+.joy-arrow {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-top: 2px solid var(--muted);
+  border-left: 2px solid var(--muted);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.joy-up {
+  left: calc(50% - 5px);
+  top: 10px;
+  transform: rotate(45deg);
+}
+
+.joy-down {
+  left: calc(50% - 5px);
+  bottom: 10px;
+  transform: rotate(225deg);
+}
+
+.joy-left {
+  top: calc(50% - 5px);
+  left: 10px;
+  transform: rotate(-45deg);
+}
+
+.joy-right {
+  top: calc(50% - 5px);
+  right: 10px;
+  transform: rotate(135deg);
+}
+
+/* Klawisze WASD — tylko z myszą / klawiaturą */
+.keys {
+  display: none;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  width: 100%;
+}
+
+.key {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 7px 4px 6px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.key b {
+  font: 500 16px var(--f-mono);
+}
+
+.key i {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.key-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.key-on i {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.key-off {
+  opacity: 0.5;
+}
+
+@media (pointer: fine) {
+  .keys {
+    display: grid;
+  }
+}
+
+@media (min-width: 900px) {
+  .manual-main {
+    display: grid;
+    grid-template-columns: 1fr 340px;
+    gap: 20px;
+    padding: 0 22px 22px;
+    overflow: hidden;
+  }
+
+  .manual-view {
+    min-height: 0;
+  }
+
+  .manual-side {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .manual-side > .spacer {
+    display: block;
+  }
+
+  .feeds {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .feed-thumb {
+    aspect-ratio: 4 / 3;
+  }
+}
+
+@media (min-width: 900px) and (pointer: fine) {
+  .joy-wrap {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .joy-knob {
+    transition: none;
+  }
+}
