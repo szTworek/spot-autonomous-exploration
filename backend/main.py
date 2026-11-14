@@ -42,8 +42,18 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Inzynierka backend", lifespan=lifespan)
 
 
+# Aplikacja odpytuje klatki podglądu kamer kilka razy na sekundę na kamerę (frame.jpg) — pełne logowanie
+# zalewałoby backend.log i panel /debug dziesiątkami linii na sekundę. Logujemy z nich tylko błędy serwera.
+_QUIET_SUFFIXES = ("/frame.jpg",)
+
+
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
+    if request.url.path.endswith(_QUIET_SUFFIXES):
+        response = await call_next(request)
+        if response.status_code >= 500:
+            LOGGER.warning("HTTP %s %s -> %s", request.method, request.url.path, response.status_code)
+        return response
     start = time.perf_counter()
     LOGGER.info("HTTP %s %s from %s", request.method, request.url.path, request.client.host if request.client else "?")
     try:

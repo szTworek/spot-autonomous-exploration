@@ -1,4 +1,4 @@
-"""Obrót zdjęć z kamer Spota do pionu, zanim zobaczy je model P(obiekt).
+"""Obrót zdjęć z kamer Spota do pionu: dla modelu P(obiekt) i dla wszystkiego, co backend wysyła na zewnątrz.
 
 Kamery Spota są zamontowane obrócone: przednie bokiem, prawa do góry nogami. Surowy obraz pokazuje więc
 przedmiot przewrócony o 90° / 180°, a zdjęcia referencyjne przedmiotu (telefon) są w pionie — DINOv2 nie jest
@@ -11,8 +11,11 @@ Kąty jak w przykładach Spot SDK (external/spot-sdk/python/examples):
 Obracamy o pełne ćwiartki (np.rot90 — dokładnie odwracalne, bez interpolacji i obcinania rogów); zostaje
 przechył ±12° przednich kamer, dla modelu bez znaczenia.
 
-Mapa P(obiekt) liczona na obrazie w pionie wraca do orientacji surowego obrazu (from_upright), więc piksele
-dalej trafiają w te same komórki siatki (projekcja, kalibracja i głębia dotyczą surowego obrazu).
+Wewnątrz backendu (CameraView, projekcja, kalibracja, głębia) obraz zostaje surowy — mapa P(obiekt) liczona
+na obrazie w pionie wraca do orientacji surowego obrazu (from_upright), więc piksele trafiają w te same komórki
+siatki. Na zewnątrz (podgląd na żywo, nakładki, zrzut kamer, zdjęcia referencyjne, panel /debug) wszystko jest
+w pionie — tak, jak widzi to model; współrzędne pikseli w API (/project, overlay u/v, /cell) też dotyczą obrazu
+w pionie i są przeliczane na brzegu (point_to_upright / point_from_upright).
 """
 
 from __future__ import annotations
@@ -87,3 +90,59 @@ def check_against_pose(source: str, odom_T_cam: np.ndarray) -> None:
             expected,
             geometric,
         )
+
+
+# --- Obrazy dla aplikacji i panelu /debug: wszystko, co backend wysyła, jest w pionie (jak widzi model) ---
+
+_PIL_TRANSPOSE = {1: "ROTATE_90", -1: "ROTATE_270", 2: "ROTATE_180"}  # PIL obraca przeciwnie do wskazówek zegara
+
+
+def upright_pil(image, source: str):
+    """PIL.Image surowej klatki -> w pionie."""
+    from PIL import Image
+
+    k = quarter_turns(source)
+    return image.transpose(getattr(Image.Transpose, _PIL_TRANSPOSE[k])) if k else image
+
+
+def upright_jpeg(jpeg: bytes, source: str, quality: int = 85) -> bytes:
+    """JPEG surowej klatki -> JPEG w pionie (bez obrotu zwraca te same bajty; ~2 ms na klatkę 640 x 480)."""
+    if not quarter_turns(source):
+        return jpeg
+    import io
+
+    from PIL import Image
+
+    image = upright_pil(Image.open(io.BytesIO(jpeg)), source)
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=quality)
+    return buffer.getvalue()
+
+
+def swaps_sides(source: str) -> bool:
+    """Czy obrót do pionu zamienia szerokość z wysokością (obrót o 90°)."""
+    return quarter_turns(source) % 2 == 1
+
+
+def point_to_upright(u: float, v: float, width: int, height: int, source: str) -> tuple[float, float]:
+    """Piksel (u, v) surowego obrazu W x H -> piksel obrazu w pionie (jak np.rot90 o quarter_turns)."""
+    k = quarter_turns(source) % 4
+    if k == 3:  # 90° w prawo
+        return height - 1 - v, u
+    if k == 2:
+        return width - 1 - u, height - 1 - v
+    if k == 1:  # 90° w lewo
+        return v, width - 1 - u
+    return u, v
+
+
+def point_from_upright(x: float, y: float, width: int, height: int, source: str) -> tuple[float, float]:
+    """Odwrotnie: piksel obrazu w pionie -> piksel surowego obrazu W x H (np. kliknięcie w panelu /debug)."""
+    k = quarter_turns(source) % 4
+    if k == 3:
+        return y, height - 1 - x
+    if k == 2:
+        return width - 1 - x, height - 1 - y
+    if k == 1:
+        return width - 1 - y, x
+    return x, y

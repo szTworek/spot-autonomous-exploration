@@ -1,7 +1,8 @@
 """Endpointy debugowe mapowania kamer: piksel <-> komórka siatki i obrazy PNG do przeglądarki.
 
-Współrzędne pikseli (u, v) dotyczą oryginalnego, NIEOBRÓCONEGO obrazu z kamery (przednie kamery
-Spota są zamontowane bokiem, więc ich obraz jest obrócony o ~90°).
+Wszystkie obrazy są w pionie, tak jak widzi je model P(obiekt) (przednie kamery Spota są zamontowane bokiem,
+prawa do góry nogami — services/camera_mapping/upright.py). Współrzędne pikseli (u, v) w API też dotyczą obrazu
+w pionie; wewnątrz (projekcja, głębia, kalibracja) obraz jest surowy, więc przeliczamy je na brzegu.
 Podgląd w przeglądarce: panel GET /debug
 """
 
@@ -29,6 +30,7 @@ from services.camera_mapping.render import (
     topdown_image,
     view_jpeg,
 )
+from services.camera_mapping.upright import point_from_upright, point_to_upright, upright_jpeg, upright_pil
 from services.camera_mapping.worker import CameraMappingState, CameraMappingWorker
 
 router = APIRouter(prefix="/exploration/camera", tags=["camera"])
@@ -37,7 +39,7 @@ _NO_CACHE = {"Cache-Control": "no-store"}
 
 
 class PixelRequest(BaseModel):
-    u: int = Field(ge=0, description="Kolumna piksela w oryginalnym (nieobróconym) obrazie.")
+    u: int = Field(ge=0, description="Kolumna piksela w obrazie w pionie (jak z frame.jpg / image.jpg).")
     v: int = Field(ge=0, description="Wiersz piksela.")
 
 
@@ -128,7 +130,8 @@ async def camera_topdown(
 @router.get("/{source}/image.jpg")
 async def camera_image(source: str) -> Response:
     projection = _projection(_state(_worker()), source)
-    return Response(view_jpeg(projection.view), media_type="image/jpeg", headers=_NO_CACHE)
+    jpeg = await run_in_threadpool(upright_jpeg, view_jpeg(projection.view), source)
+    return Response(jpeg, media_type="image/jpeg", headers=_NO_CACHE)
 
 
 @router.get("/{source}/overlay.png")
@@ -152,6 +155,12 @@ async def camera_overlay(
             detail="Brak mapy P(obiekt) — sprawdź object_probability w /exploration/camera/status.",
         )
 
+    mark_pixel = None
+    if u is not None and v is not None:
+        height, width = projection.view.shape
+        raw_u, raw_v = point_from_upright(u, v, width, height, source)  # (u, v) w obrazie w pionie
+        mark_pixel = (int(raw_u), int(raw_v))
+
     def render() -> bytes:
         image = overlay_image(
             projection,
@@ -159,10 +168,10 @@ async def camera_overlay(
             worker.latest_cell_map(),
             mode=mode,
             mark_cell=_mark(mark_row, mark_col),
-            mark_pixel=(u, v) if u is not None and v is not None else None,
+            mark_pixel=mark_pixel,
             probability=probability,
         )
-        return to_jpeg(image)
+        return to_jpeg(upright_pil(image, source))
 
     return Response(await run_in_threadpool(render), media_type="image/jpeg", headers=_NO_CACHE)
 
@@ -170,7 +179,7 @@ async def camera_overlay(
 @router.get("/{source}/live.mjpg")
 async def camera_live(source: str) -> StreamingResponse:
     """Podgląd na żywo (MJPEG: przeglądarka pokazuje go w <img> jak wideo) z wątku podglądu —
-    same JPEG-i z robota, kilka klatek/s, niezależnie od wolniejszego cyklu mapowania."""
+    JPEG-i z robota w pionie, kilka klatek/s, niezależnie od wolniejszego cyklu mapowania."""
     preview = _live_preview(source)
     if preview is None:
         raise HTTPException(
@@ -239,10 +248,14 @@ def _live_preview(source: str) -> Optional[CameraPreview]:
 
 @router.post("/{source}/project")
 async def camera_project(source: str, pixel: PixelRequest) -> dict:
-    """Piksel -> punkt w odom -> komórka siatki (głębia, a bez niej ray cast)."""
+    """Piksel (u, v) obrazu w pionie -> punkt w odom -> komórka siatki (głębia, a bez niej ray cast)."""
     worker = _worker()
+    height, width = _projection(_state(worker), source).view.shape
+    raw_u, raw_v = point_from_upright(pixel.u, pixel.v, width, height, source)
     try:
-        return await run_in_threadpool(worker.project, source, pixel.u, pixel.v)
+        result = await run_in_threadpool(worker.project, source, int(raw_u), int(raw_v))
+        result["pixel"] = [pixel.u, pixel.v]
+        return result
     except KeyError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Brak kamery {exc}.") from exc
     except LookupError as exc:
@@ -253,10 +266,23 @@ async def camera_project(source: str, pixel: PixelRequest) -> dict:
 
 @router.get("/cell/{row}/{col}")
 async def camera_cell(row: int, col: int) -> dict:
-    """Komórka -> piksele najnowszych zdjęć, które w nią trafiają."""
+    """Komórka -> piksele najnowszych zdjęć (w pionie), które w nią trafiają."""
     worker = _worker()
     try:
-        return await run_in_threadpool(worker.cell_pixels, row, col)
+        result = await run_in_threadpool(worker.cell_pixels, row, col)
+        state = worker.get_state()
+        for source, info in result["cameras"].items():
+            projection = state.projections.get(source) if state is not None else None
+            if projection is None:
+                continue
+            height, width = projection.view.shape
+            u0, v0, u1, v1 = info["bbox_uv"]
+            corners = [point_to_upright(u, v, width, height, source) for u, v in ((u0, v0), (u1, v1))]
+            xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+            info["bbox_uv"] = [int(min(xs)), int(min(ys)), int(max(xs)), int(max(ys))]
+            cx, cy = point_to_upright(*info["centroid_uv"], width, height, source)
+            info["centroid_uv"] = [round(float(cx), 1), round(float(cy), 1)]
+        return result
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValueError as exc:

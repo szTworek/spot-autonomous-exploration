@@ -2,7 +2,9 @@
 
 Cykl mapowania (kolor + głębia + model P(obiekt)) trwa ~1 s, bo 5 obrazów głębi to ~3 MB.
 Same JPEG-i z 5 kamer to ~130 KB i ~30 ms (zmierzone na AZORZE przez hotspot), więc podgląd
-działa w osobnym, lekkim wątku. JPEG-i nie są dekodowane — trafiają prosto do przeglądarki.
+działa w osobnym, lekkim wątku. Klatki z kamer zamontowanych bokiem / do góry nogami (przednie, prawa)
+są obracane do pionu (upright.py, ~2 ms na klatkę) — aplikacja widzi to samo, co model P(obiekt);
+lewa i tylna trafiają do przeglądarki bez dekodowania.
 """
 
 from __future__ import annotations
@@ -17,13 +19,14 @@ from bosdyn.api import image_pb2
 from bosdyn.client.image import build_image_request
 
 from .spot_capture import VISUAL_SUFFIX
+from .upright import upright_jpeg
 
 LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class PreviewFrame:
-    jpeg: bytes
+    jpeg: bytes  # w pionie (upright.py)
     seq: int  # rośnie z każdą nową klatką tej kamery
     acquisition_time: float  # [s], zegar robota
 
@@ -74,14 +77,19 @@ class CameraPreview(threading.Thread):
         LOGGER.info("Podgląd kamer: stop.")
 
     def _store(self, responses: list[Any]) -> None:
+        frames = []
+        for response in responses:
+            name = response.source.name
+            if not name.endswith(VISUAL_SUFFIX) or response.shot.image.format != image_pb2.Image.FORMAT_JPEG:
+                continue
+            source = name[: -len(VISUAL_SUFFIX)]
+            jpeg = bytes(response.shot.image.data)
+            try:
+                jpeg = upright_jpeg(jpeg, source, quality=80)
+            except Exception:  # noqa: BLE001 - uszkodzona klatka: lepiej surowa niż żadna
+                LOGGER.debug("Podgląd kamer: nie udało się obrócić klatki %s.", source, exc_info=True)
+            frames.append((source, jpeg, response.shot.acquisition_time.ToNanoseconds() / 1e9))
         with self._lock:
-            for response in responses:
-                name = response.source.name
-                if not name.endswith(VISUAL_SUFFIX) or response.shot.image.format != image_pb2.Image.FORMAT_JPEG:
-                    continue
+            for source, jpeg, acquisition_time in frames:
                 self._seq += 1
-                self._frames[name[: -len(VISUAL_SUFFIX)]] = PreviewFrame(
-                    jpeg=bytes(response.shot.image.data),
-                    seq=self._seq,
-                    acquisition_time=response.shot.acquisition_time.ToNanoseconds() / 1e9,
-                )
+                self._frames[source] = PreviewFrame(jpeg=jpeg, seq=self._seq, acquisition_time=acquisition_time)

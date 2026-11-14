@@ -402,18 +402,16 @@ export function StillCam({
   source,
   label,
   src,
-  upright,
   stamp,
 }: {
   source: CameraSource;
   label: string;
   src: string | null;
-  upright?: boolean;
   stamp?: string;
 }) {
   return (
     <div className="cv-cam">
-      <CameraFeed source={source} label={label} active src={src} upright={upright} main />
+      <CameraFeed source={source} label={label} active src={src} main />
       {src && stamp ? <span className="cv-age still">{stamp}</span> : null}
     </div>
   );

@@ -13,7 +13,6 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, RedirectResponse
-import numpy as np
 from PIL import Image
 from pydantic import BaseModel
 
@@ -113,8 +112,8 @@ async def capture_reference(req: CaptureRequest) -> dict:
     preview = manager.get_camera_preview()
     frame = preview.latest(req.source) if preview is not None else None
     if frame is not None:
-        rgb = np.asarray(Image.open(io.BytesIO(frame.jpeg)).convert("RGB"))
-        saved, duplicate = workbench.store.add(Image.fromarray(to_upright(rgb, req.source)), name)
+        # klatki podglądu są już w pionie (services/camera_mapping/preview.py)
+        saved, duplicate = workbench.store.add(Image.open(io.BytesIO(frame.jpeg)).convert("RGB"), name)
         return {"name": saved, "duplicate": duplicate}
 
     worker = manager.get_camera_worker()

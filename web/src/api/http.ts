@@ -254,7 +254,7 @@ export class HttpApi implements Api {
       images[source] = cameras.includes(source) ? url : null;
       probabilityImages[source] = withProbability.includes(source) ? `${url}&layer=probability` : null;
     }
-    return { found: Boolean(data.found), objectCamera: data.object_camera ?? null, images, probabilityImages, upright: false };
+    return { found: Boolean(data.found), objectCamera: data.object_camera ?? null, images, probabilityImages };
   }
 
   cameraUrl(source: CameraSource): string {
