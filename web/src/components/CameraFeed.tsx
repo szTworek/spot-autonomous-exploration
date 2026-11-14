@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { api } from '../api';
@@ -17,6 +17,20 @@ const ROTATION: Record<CameraSource, number> = {
 };
 
 const RETRY_MS = 3000;
+
+/** Przezroczysty 1×1 GIF — podstawiany przy odmontowaniu, żeby przeglądarka zamknęła strumień. */
+const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+
+/** Ref dla <img> ze strumieniem MJPEG. Chromium nie przerywa strumienia, gdy <img> tylko znika z DOM —
+ *  połączenie zostaje otwarte, a po kilku przełączeniach kamer wyczerpuje limit 6 połączeń HTTP/1.1
+ *  na serwer (kolejne obrazy, np. P(obiekt), czekają wtedy w nieskończoność). Podmiana src je zamyka. */
+function useClosingImageRef() {
+  const element = useRef<HTMLImageElement | null>(null);
+  return useCallback((img: HTMLImageElement | null) => {
+    if (!img && element.current) element.current.src = BLANK_IMAGE;
+    element.current = img;
+  }, []);
+}
 
 /** Podgląd jednej kamery (MJPEG). Bez obrazu — mock, kamera niesprawna albo jeszcze nie wystartowała —
  *  pokazuje placeholder i co kilka sekund próbuje ponownie.
@@ -45,6 +59,7 @@ export function CameraFeed({
 }) {
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
+  const imageRef = useClosingImageRef();
 
   useEffect(() => {
     if (!failed) return;
@@ -65,6 +80,7 @@ export function CameraFeed({
     <>
       {url && !failed ? (
         <img
+          ref={imageRef}
           src={live ? `${url}?r=${attempt}` : url}
           alt=""
           className={sideways ? 'sideways' : ''}
