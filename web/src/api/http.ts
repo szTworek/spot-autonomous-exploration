@@ -254,7 +254,7 @@ export class HttpApi implements Api {
   }
 
   cameraUrl(source: CameraSource): string {
-    return `${BASE}/exploration/camera/${source}/live.mjpg`;
+    return `${BASE}/exploration/camera/${source}/frame.jpg`;
   }
 
   cameraProbabilityUrl(source: CameraSource): string {

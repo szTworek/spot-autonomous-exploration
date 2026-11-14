@@ -201,6 +201,24 @@ async def camera_live(source: str) -> StreamingResponse:
     return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame", headers=_NO_CACHE)
 
 
+@router.get("/{source}/frame.jpg")
+async def camera_frame(source: str, after: Optional[int] = None) -> Response:
+    """Ostatnia klatka podglądu na żywo (aplikacja odpytuje co ~150 ms).
+
+    Zamiast strumienia MJPEG, bo każdy strumień trzyma na stałe jedno z 6 połączeń HTTP/1.1,
+    które przeglądarka otwiera do serwera: przy 5 kamerach na ekranie misji obrazy P(obiekt)
+    i mapa czekały w kolejce. `after` = numer ostatniej klatki z nagłówka X-Frame-Seq —
+    gdy nowej jeszcze nie ma, 204 bez treści. 404 = brak działającego podglądu (ponów później).
+    """
+    preview = _live_preview(source)
+    if preview is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Brak podglądu tej kamery.")
+    frame = preview.latest(source)
+    if frame is None or frame.seq == after:
+        return Response(status_code=status.HTTP_204_NO_CONTENT, headers=_NO_CACHE)
+    return Response(frame.jpeg, media_type="image/jpeg", headers={**_NO_CACHE, "X-Frame-Seq": str(frame.seq)})
+
+
 # Ile strumień MJPEG czeka na podgląd kolejnej sesji, zanim się zamknie [s].
 _PREVIEW_HANDOFF_S = 10.0
 

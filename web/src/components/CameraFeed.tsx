@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { api } from '../api';
-import { usePolledImage } from './LiveImage';
+import { useLiveFrame, usePolledImage } from './LiveImage';
 import { CAMERAS } from './ui';
 import type { CameraSource } from '../api/types';
 
@@ -16,24 +16,8 @@ const ROTATION: Record<CameraSource, number> = {
   back: 0,
 };
 
-const RETRY_MS = 3000;
-
-/** Przezroczysty 1×1 GIF — podstawiany przy odmontowaniu, żeby przeglądarka zamknęła strumień. */
-const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
-
-/** Ref dla <img> ze strumieniem MJPEG. Chromium nie przerywa strumienia, gdy <img> tylko znika z DOM —
- *  połączenie zostaje otwarte, a po kilku przełączeniach kamer wyczerpuje limit 6 połączeń HTTP/1.1
- *  na serwer (kolejne obrazy, np. P(obiekt), czekają wtedy w nieskończoność). Podmiana src je zamyka. */
-function useClosingImageRef() {
-  const element = useRef<HTMLImageElement | null>(null);
-  return useCallback((img: HTMLImageElement | null) => {
-    if (!img && element.current) element.current.src = BLANK_IMAGE;
-    element.current = img;
-  }, []);
-}
-
-/** Podgląd jednej kamery (MJPEG). Bez obrazu — mock, kamera niesprawna albo jeszcze nie wystartowała —
- *  pokazuje placeholder i co kilka sekund próbuje ponownie.
+/** Podgląd jednej kamery na żywo (kolejne klatki z backendu, useLiveFrame). Bez obrazu — mock, kamera
+ *  niesprawna albo podgląd jeszcze nie wystartował — pokazuje placeholder i co kilka sekund próbuje ponownie.
  *  src: zamiast podglądu na żywo konkretny obraz (np. zrzut z końca misji); null = placeholder.
  *  upright: obraz już jest w pionie (zdjęcia z mocka) — bez obracania. */
 export function CameraFeed({
@@ -57,35 +41,25 @@ export function CameraFeed({
   highlight?: boolean;
   onSelect?: () => void;
 }) {
-  const [attempt, setAttempt] = useState(0);
-  const [failed, setFailed] = useState(false);
-  const imageRef = useClosingImageRef();
-
-  useEffect(() => {
-    if (!failed) return;
-    const timer = setTimeout(() => {
-      setFailed(false);
-      setAttempt((a) => a + 1);
-    }, RETRY_MS);
-    return () => clearTimeout(timer);
-  }, [failed]);
-
   const live = src === undefined;
-  const url = live ? (active && !blind ? api.cameraUrl(source) : null) : src;
+  const frame = useLiveFrame(live && active && !blind ? api.cameraUrl(source) : null);
+  // Zepsuty obraz z `src` (np. zrzut, którego już nie ma) — placeholder do zmiany adresu.
+  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
+
+  const url = live ? frame : src && src !== brokenSrc ? src : null;
   const rotation = upright ? 0 : ROTATION[source];
   const sideways = Math.abs(rotation - 90) < 45;
-  const className = `feed ${main ? 'feed-main' : 'feed-thumb'} ${url && !failed ? '' : 'feed-ph'} ${highlight ? 'feed-hl' : ''}`;
+  const className = `feed ${main ? 'feed-main' : 'feed-thumb'} ${url ? '' : 'feed-ph'} ${highlight ? 'feed-hl' : ''}`;
 
   const content = (
     <>
-      {url && !failed ? (
+      {url ? (
         <img
-          ref={imageRef}
-          src={live ? `${url}?r=${attempt}` : url}
+          src={url}
           alt=""
           className={sideways ? 'sideways' : ''}
           style={{ transform: `translate(-50%, -50%) rotate(${rotation}deg)` }}
-          onError={() => setFailed(true)}
+          onError={live ? undefined : () => setBrokenSrc(url)}
         />
       ) : (
         <span className="feed-ph-label">{blind ? `${label} · niesprawna` : label}</span>
@@ -165,7 +139,7 @@ export function CameraDialog({
             <CameraFeed
               key="prob"
               source={source}
-              label={probabilitySrc !== undefined ? `${label} · P(obiekt)` : `${label} · P(obiekt) — czekam na dane`}
+              label={probabilitySrc !== undefined || probability ? `${label} · P(obiekt)` : `${label} · P(obiekt) — czekam na dane`}
               active
               src={probability}
               upright={upright}

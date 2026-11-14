@@ -140,7 +140,7 @@ export interface Api {
   stopManual(): Promise<void>;
   openManual(listener: (event: ManualEvent) => void): ManualLink;
 
-  /** Podgląd kamery na żywo (MJPEG) albo null, gdy go nie ma (mock). */
+  /** Ostatnia klatka podglądu kamery na żywo (JPEG, odpytywać — useLiveFrame) albo null (mock). */
   cameraUrl(source: CameraSource): string | null;
   /** Ostatnie zdjęcie kamery z mapą cieplną P(obiekt) (odświeżać co ~1 s) albo null (mock). */
   cameraProbabilityUrl(source: CameraSource): string | null;
