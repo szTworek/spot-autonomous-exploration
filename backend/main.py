@@ -69,6 +69,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Frame-Seq"],  # numer klatki podglądu kamer (GET .../frame.jpg)
 )
 
 app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
