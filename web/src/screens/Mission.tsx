@@ -37,11 +37,11 @@ type Props = {
   snapshot: Snapshot | null;
   startedAt: number | null;
   linkUp: boolean;
-  /** Backend liczy P(obiekt) (VISION=on): widać mapę P(obiekt) i nakładki na zdjęciach. */
+  /** Backend liczy prawdopodobieństwo (VISION=on): widać mapę prawdopodobieństwa i nakładki na zdjęciach. */
   vision: boolean;
 };
 
-/** Powyżej tej prędkości mapa i P(obiekt) dostają wyraźnie mniej klatek na metr trasy. */
+/** Powyżej tej prędkości mapa i prawdopodobieństwo dostają wyraźnie mniej klatek na metr trasy. */
 const FAST_SPEED = 0.4;
 const SPEED_SEND_MS = 150;
 
@@ -197,7 +197,7 @@ export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) 
                   value={layer}
                   options={[
                     { value: 'photo', label: 'Obraz' },
-                    { value: 'prob', label: 'P(obiekt)' },
+                    { value: 'prob', label: 'Prawdopodobieństwo' },
                   ]}
                   onChange={setLayer}
                 />

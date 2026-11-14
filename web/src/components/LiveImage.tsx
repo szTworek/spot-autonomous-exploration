@@ -4,7 +4,7 @@ import { api } from '../api';
 import type { CameraSource } from '../api/types';
 import { Placeholder } from './ui';
 
-/** Adres obrazu z backendu odświeżany co `intervalMs` (np. mapa P(obiekt), zdjęcie z nakładką).
+/** Adres obrazu z backendu odświeżany co `intervalMs` (np. mapa prawdopodobieństwa, zdjęcie z nakładką).
  *  Zwraca adres dopiero wczytanej klatki, więc podmiana nie miga. null = jeszcze nic (mock albo brak
  *  danych — backend odpowiada 409 przed pierwszym cyklem kamer). intervalMs = 0: wczytaj raz. */
 export function usePolledImage(url: string | null, intervalMs = 1500): string | null {
@@ -42,7 +42,7 @@ export function usePolledImage(url: string | null, intervalMs = 1500): string | 
 /** Podgląd kamery na żywo: klatki JPEG wypychane przez backend (api.subscribeCamera — jeden WebSocket
  *  na wszystkie kamery), wyświetlane zaraz po pobraniu z robota. Nie odpytujemy frame.jpg ani nie
  *  trzymamy strumienia MJPEG na kamerę — taki strumień zajmowałby jedno z 6 połączeń HTTP/1.1 do
- *  serwera i przy 5 kamerach na ekranie zagłodziłby inne obrazy (P(obiekt), mapa).
+ *  serwera i przy 5 kamerach na ekranie zagłodziłby inne obrazy (prawdopodobieństwo, mapa).
  *  source null = wyłączony. Zwraca adres blob ostatniej klatki; null = jeszcze nic albo podgląd
  *  zniknął (koniec sesji) — wtedy placeholder do następnej klatki. */
 export function useLiveFrame(source: CameraSource | null): string | null {

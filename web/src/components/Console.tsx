@@ -20,7 +20,7 @@ export const VIEW_META: Record<ViewKey, { name: string; key: string }> = {
   right: { name: 'Prawa', key: '3' },
   back: { name: 'Tył', key: '4' },
   map: { name: 'Mapa', key: '5' },
-  prob: { name: 'P(obiekt)', key: '6' },
+  prob: { name: 'Prawdopodobieństwo', key: '6' },
 };
 
 /** Kamery widoku. Przednie są skrzyżowane (lewa patrzy w prawo), więc po lewej stronie kafelka „Przód”
@@ -109,7 +109,7 @@ export function useViewSlots(initialMain: ViewKey, initialSlots: ViewKey[]) {
   return { main: state.main, slots: state.slots, select };
 }
 
-/** Skróty konsoli: Spacja = STOP, 1–6 = widok, [ ] = prędkość, P = nakładka P(obiekt).
+/** Skróty konsoli: Spacja = STOP, 1–6 = widok, [ ] = prędkość, P = nakładka prawdopodobieństwa.
  *  Pomijane, gdy fokus jest w polu tekstowym. */
 export function useConsoleKeys(handlers: {
   onStop?: () => void;
@@ -387,12 +387,12 @@ export function LiveCam({ source, label, active, blind }: { source: CameraSource
   );
 }
 
-/** Ostatnie zdjęcie kamery z mapą cieplną P(obiekt), odświeżane co sekundę. */
+/** Ostatnie zdjęcie kamery z mapą cieplną prawdopodobieństwa, odświeżane co sekundę. */
 export function ProbCam({ source, label, active }: { source: CameraSource; label: string; active: boolean }) {
   const src = usePolledImage(active ? api.cameraProbabilityUrl(source) : null, 1000);
   return (
     <div className="cv-cam">
-      <CameraFeed source={source} label={src ? `${label} · P(obiekt)` : `${label} · P(obiekt) — czekam na dane`} active src={src} main />
+      <CameraFeed source={source} label={src ? `${label} · prawdopodobieństwo` : `${label} · prawdopodobieństwo — czekam na dane`} active src={src} main />
     </div>
   );
 }
@@ -448,7 +448,7 @@ export function MapView({ snapshot, variant, legend }: { snapshot: Snapshot | nu
 }
 
 export function ProbMapView({ intervalMs = 1500 }: { intervalMs?: number }) {
-  return <LiveImage url={api.probabilityMapUrl()} label="P(obiekt) — czekam na dane z kamer" intervalMs={intervalMs} className="cv-fill" alt="Mapa P(obiekt)" />;
+  return <LiveImage url={api.probabilityMapUrl()} label="Prawdopodobieństwo — czekam na dane z kamer" intervalMs={intervalMs} className="cv-fill" alt="Mapa prawdopodobieństwa" />;
 }
 
 export function Panel({ area, title, children }: { area: string; title: string; children: ReactNode }) {

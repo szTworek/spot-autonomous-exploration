@@ -406,7 +406,7 @@ export class MockApi implements Api {
   async missionCapture(): Promise<MissionCapture> {
     const found = this.status.search?.mode === 'FOUND';
     const demo = found ? await this.loadDemo() : null;
-    // found.jpg z Colaba to zdjęcie z mapą cieplną P(obiekt) — pasuje do obu widoków.
+    // found.jpg z Colaba to zdjęcie z mapą cieplną prawdopodobieństwa — pasuje do obu widoków.
     const photo = demo?.found ? DEMO_BASE + demo.found : null;
     const none = { frontleft: null, frontright: null, left: null, right: null, back: null };
     return {

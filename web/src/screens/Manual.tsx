@@ -81,7 +81,7 @@ function phase(state: ManualState, starting: boolean): { label: string; tone: To
 const fmt = (v: number) => (Math.abs(v) < 0.005 ? '0.00' : v.toFixed(2));
 const camLabel = (source: string) => CAMERAS.find((c) => c.source === source)!.label;
 
-/** search: sterowanie z szukaniem przedmiotu — mapa z zaznaczonym obiektem i P(obiekt) na mapie i zdjęciach.
+/** search: sterowanie z szukaniem przedmiotu — mapa z zaznaczonym obiektem i prawdopodobieństwo na mapie i zdjęciach.
  *  STOP kończy sesję od razu (bez potwierdzenia): z szukaniem -> onFinished (podsumowanie), bez -> onExit. */
 export function Manual({
   search,
@@ -319,7 +319,7 @@ export function Manual({
                   value={layer}
                   options={[
                     { value: 'photo', label: 'Obraz' },
-                    { value: 'prob', label: 'P(obiekt)' },
+                    { value: 'prob', label: 'Prawdopodobieństwo' },
                   ]}
                   onChange={setLayer}
                 />
