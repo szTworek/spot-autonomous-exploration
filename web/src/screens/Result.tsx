@@ -100,7 +100,7 @@ export function Result({ kind, outcome, snapshot, durationMs, error, vision, act
 
   const image = (source: CameraSource) => (capture ? (layer === 'prob' ? capture.probabilityImages[source] : capture.images[source]) : null);
   const still = (source: CameraSource) => (
-    <StillCam key={`${source}-${layer}`} source={source} label={label(source)} src={image(source)} upright={capture?.upright} stamp={stamp} />
+    <StillCam key={`${source}-${layer}`} source={source} label={label(source)} src={image(source)} stamp={stamp} />
   );
   const layerTools = vision ? (
     <Segmented
@@ -259,7 +259,6 @@ export function Result({ kind, outcome, snapshot, durationMs, error, vision, act
           src={capture ? capture.images[zoomed] : null}
           probabilitySrc={vision ? (capture ? capture.probabilityImages[zoomed] : null) : undefined}
           initialLayer={layer}
-          upright={capture?.upright}
           onClose={() => setZoomed(null)}
         />
       ) : null}

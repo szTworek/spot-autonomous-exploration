@@ -117,6 +117,11 @@ Obecnie w `public/mock/demo/`: maski dla `IMG_2544`–`IMG_2547.jpeg` (zielone e
   albo z trybu manualnego; aplikacja nie używa MJPEG, bo 5 stałych strumieni zajmowało limit 6 połączeń przeglądarki,
 - `backend/services/camera_mapping/upright.py` — model P(obiekt) widzi zdjęcia z kamer obrócone do pionu (przednie
   90° w prawo, prawa 180°, jak w przykładach Spot SDK), tak jak zdjęcia przedmiotu z telefonu; mapa P wraca do
-  orientacji surowego obrazu. Zdjęcia referencyjne z kamer Spota (`/object-model/api/capture`) też są zapisywane w pionie,
+  orientacji surowego obrazu. Wszystko, co backend wysyła (podgląd na żywo, nakładki P(obiekt), zrzut kamer, zdjęcia
+  referencyjne z kamer Spota, panel `/debug`), też jest w pionie — aplikacja niczego nie obraca; współrzędne pikseli
+  w API (`/project`, `u`/`v` nakładki, `/cell`) dotyczą obrazu w pionie,
+- zrzut kamer: zdjęcie przedmiotu i jego wersja z P(obiekt) to to samo ujęcie (cykl mapowania, które analizował
+  model), więc okrąg wokół przedmiotu trafia w to samo miejsce na obu; pozostałe kamery to najświeższe klatki podglądu,
+- `backend/main.py` — zapytania o klatki podglądu (`frame.jpg`) nie są logowane (poza błędami serwera),
 - `backend/services/camera_mapping/capture.py` + `engine.py` — zrzut kamer przy FOUND / na koniec misji,
   `GET /exploration/capture` i `/exploration/capture/{kamera}.jpg` w `backend/routers/exploration.py`.

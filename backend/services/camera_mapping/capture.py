@@ -23,6 +23,7 @@ from PIL import Image, ImageDraw
 from .preview import CameraPreview
 from .projection import point_to_pixel
 from .render import overlay_image, to_jpeg, view_jpeg
+from .upright import point_to_upright, swaps_sides, upright_jpeg, upright_pil
 from .worker import CameraMappingState, CameraMappingWorker
 
 LOGGER = logging.getLogger(__name__)
@@ -36,10 +37,10 @@ _OBJECT_HEIGHT_M = 0.05
 class MissionCapture:
     taken_at: float  # time.time()
     found: bool
-    frames: dict[str, bytes] = field(default_factory=dict)  # kamera -> JPEG (oryginalna orientacja)
+    frames: dict[str, bytes] = field(default_factory=dict)  # kamera -> JPEG w pionie (jak widzi model)
     object_camera: Optional[str] = None  # kamera, na której jest obiekt (z zaznaczeniem)
     target: Optional[tuple[float, float]] = None  # cel w odom [m]
-    probability_frames: dict[str, bytes] = field(default_factory=dict)  # kamera -> JPEG z mapą P(obiekt)
+    probability_frames: dict[str, bytes] = field(default_factory=dict)  # kamera -> JPEG z mapą P(obiekt), w pionie
 
     def to_dict(self) -> dict:
         return {
@@ -65,12 +66,12 @@ def capture_cameras(
     frames: dict[str, bytes] = {}
     if state is not None:
         for source, projection in state.projections.items():
-            frames[source] = view_jpeg(projection.view)
+            frames[source] = upright_jpeg(view_jpeg(projection.view), source)
     if preview is not None:
         for source in preview.sources:
             frame = preview.latest(source)
             if frame is not None:
-                frames[source] = frame.jpeg  # świeższe niż cykl mapowania
+                frames[source] = frame.jpeg  # świeższe niż cykl mapowania, już w pionie
 
     probability_frames: dict[str, bytes] = {}
     if state is not None and state.probabilities:
@@ -81,7 +82,7 @@ def capture_cameras(
                 continue
             try:
                 image = overlay_image(projection, state.grid, cell_map, mode="probability", probability=probability)
-                probability_frames[source] = to_jpeg(image)
+                probability_frames[source] = to_jpeg(upright_pil(image, source))
             except Exception:  # noqa: BLE001 - bez nakładki zostaje zwykłe zdjęcie
                 LOGGER.warning("Nie udało się nałożyć P(obiekt) na zdjęcie %s.", source, exc_info=True)
 
@@ -89,12 +90,19 @@ def capture_cameras(
     if found and state is not None:
         located = _locate_object(state, target)
         if located is not None:
-            object_camera, (u, v), size = located
+            object_camera, (u, v), (width, height) = located
+            # Zdjęcie przedmiotu = to samo ujęcie, które analizował model (cykl mapowania), a nie świeższa
+            # klatka podglądu: punkt obiektu liczymy z pozy kamery tego ujęcia, więc na innej klatce (robot
+            # się ruszył) okrąg byłby przesunięty, a warstwy Zdjęcie / P(obiekt) pokazywałyby różne chwile.
+            frames[object_camera] = upright_jpeg(view_jpeg(state.projections[object_camera].view), object_camera)
+            # zdjęcia są w pionie, więc punkt obiektu też (obrót o 90° zamienia boki)
+            x, y = point_to_upright(u, v, width, height, object_camera)
+            size = (height, width) if swaps_sides(object_camera) else (width, height)
             for store in (frames, probability_frames):
                 if object_camera not in store:
                     continue
                 try:
-                    store[object_camera] = _mark_object(store[object_camera], u, v, size)
+                    store[object_camera] = _mark_object(store[object_camera], x, y, size)
                 except Exception:  # noqa: BLE001 - bez zaznaczenia zdjęcie dalej jest użyteczne
                     LOGGER.warning("Nie udało się zaznaczyć obiektu na zdjęciu.", exc_info=True)
         else:

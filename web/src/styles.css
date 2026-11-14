@@ -951,7 +951,7 @@ button {
   display: none;
 }
 
-/* Kamera: obraz obracany do pionu, więc rozmiar liczony od kontenera (container query units). */
+/* Kamera: obraz z backendu jest już w pionie. */
 .feed {
   position: relative;
   display: block;
@@ -962,7 +962,6 @@ button {
   border-radius: 10px;
   overflow: hidden;
   background: #11161a;
-  container-type: size;
 }
 
 .feed-main {
@@ -990,17 +989,11 @@ button.feed:focus-visible {
 
 .feed img {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 100cqw;
-  height: 100cqh;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
   display: block;
-}
-
-.feed img.sideways {
-  width: 100cqh;
-  height: 100cqw;
 }
 
 .feed-main img {

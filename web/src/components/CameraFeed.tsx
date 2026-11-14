@@ -6,20 +6,10 @@ import { useLiveFrame, usePolledImage } from './LiveImage';
 import { CAMERAS } from './ui';
 import type { CameraSource } from '../api/types';
 
-/** Obrót obrazu do pionu (jak ROTATION_ANGLE w przykładach Spot SDK: przednie kamery są zamontowane
- *  bokiem, prawa do góry nogami). Wartości w stopniach zgodnie z ruchem wskazówek zegara. */
-const ROTATION: Record<CameraSource, number> = {
-  frontleft: 78,
-  frontright: 102,
-  left: 0,
-  right: 180,
-  back: 0,
-};
-
 /** Podgląd jednej kamery na żywo (kolejne klatki z backendu, useLiveFrame). Bez obrazu — mock, kamera
  *  niesprawna albo podgląd jeszcze nie wystartował — pokazuje placeholder i co kilka sekund próbuje ponownie.
  *  src: zamiast podglądu na żywo konkretny obraz (np. zrzut z końca misji); null = placeholder.
- *  upright: obraz już jest w pionie (zdjęcia z mocka) — bez obracania. */
+ *  Backend wysyła wszystkie obrazy już w pionie (tak, jak widzi je model P(obiekt)). */
 export function CameraFeed({
   source,
   label,
@@ -27,7 +17,6 @@ export function CameraFeed({
   blind = false,
   main = false,
   src,
-  upright = false,
   highlight = false,
   onSelect,
 }: {
@@ -37,7 +26,6 @@ export function CameraFeed({
   blind?: boolean;
   main?: boolean;
   src?: string | null;
-  upright?: boolean;
   highlight?: boolean;
   onSelect?: () => void;
 }) {
@@ -47,8 +35,6 @@ export function CameraFeed({
   const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
 
   const url = live ? frame : src && src !== brokenSrc ? src : null;
-  const rotation = upright ? 0 : ROTATION[source];
-  const sideways = Math.abs(rotation - 90) < 45;
   const className = `feed ${main ? 'feed-main' : 'feed-thumb'} ${url ? '' : 'feed-ph'} ${highlight ? 'feed-hl' : ''}`;
 
   const content = (
@@ -57,8 +43,6 @@ export function CameraFeed({
         <img
           src={url}
           alt=""
-          className={sideways ? 'sideways' : ''}
-          style={{ transform: `translate(-50%, -50%) rotate(${rotation}deg)` }}
           onError={live ? undefined : () => setBrokenSrc(url)}
         />
       ) : (
@@ -85,7 +69,6 @@ export function CameraDialog({
   active = true,
   blind = false,
   src,
-  upright,
   probabilityUrl,
   probabilitySrc,
   initialLayer = 'photo',
@@ -96,7 +79,6 @@ export function CameraDialog({
   active?: boolean;
   blind?: boolean;
   src?: string | null;
-  upright?: boolean;
   probabilityUrl?: string | null;
   probabilitySrc?: string | null;
   initialLayer?: 'photo' | 'prob';
@@ -142,11 +124,10 @@ export function CameraDialog({
               label={probabilitySrc !== undefined || probability ? `${label} · P(obiekt)` : `${label} · P(obiekt) — czekam na dane`}
               active
               src={probability}
-              upright={upright}
               main
             />
           ) : (
-            <CameraFeed key="photo" source={source} label={label} active={active} blind={blind} src={src} upright={upright} main />
+            <CameraFeed key="photo" source={source} label={label} active={active} blind={blind} src={src} main />
           )}
         </div>
       </div>

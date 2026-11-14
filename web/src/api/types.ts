@@ -83,8 +83,6 @@ export type MissionCapture = {
   images: Record<CameraSource, string | null>;
   /** To samo ujęcie z mapą cieplną P(obiekt) (tylko misja z wykrywaniem); null = brak. */
   probabilityImages: Record<CameraSource, string | null>;
-  /** Zdjęcia już w pionie (mock) — bez obracania jak obraz z kamer Spota. */
-  upright: boolean;
 };
 
 /** Tryb manualny (sterowanie z joysticka / WASD). */

@@ -414,7 +414,6 @@ export class MockApi implements Api {
       objectCamera: found ? 'frontleft' : null,
       images: { ...none, frontleft: photo },
       probabilityImages: { ...none, frontleft: photo },
-      upright: true,
     };
   }
 
