@@ -108,6 +108,16 @@ class ExplorationManager:
             LOGGER.warning("Wątek eksploracji nie zakończył się w %.1fs.", join_timeout)
         return True
 
+    def set_speed(self, v_max: float) -> bool:
+        """Prędkość bieżącej misji; False, gdy żadna nie działa."""
+        with self._lock:
+            engine = self._engine
+            running = self._is_running_locked()
+        if engine is None or not running or not hasattr(engine, "set_speed"):
+            return False
+        engine.set_speed(v_max)
+        return True
+
     def get_status(self) -> dict:
         with self._lock:
             engine = self._engine
@@ -124,6 +134,7 @@ class ExplorationManager:
             "object_probability": engine.params.object_probability,  # czy misja liczy P(obiekt)
             "search": snapshot.search if snapshot is not None else None,  # tryb EXPLORE/VERIFY/FOUND + cel
             "message": snapshot.message if snapshot is not None else None,
+            "speed": getattr(engine, "speed", engine.params.v_max),  # max prędkość liniowa [m/s]
         }
 
     def get_latest_snapshot(self) -> Optional[MapSnapshot]:

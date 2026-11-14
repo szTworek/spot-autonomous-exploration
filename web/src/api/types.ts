@@ -130,8 +130,11 @@ export interface Api {
   saveMask(name: string, points: MaskPoint[], empty: boolean): Promise<void>;
   buildModel(): Promise<void>;
 
-  startMission(): Promise<void>;
+  /** speed: max prędkość liniowa misji [m/s] (suwak, MISSION_SPEED); bez niej domyślna backendu. */
+  startMission(options?: { speed?: number }): Promise<void>;
   stopMission(): Promise<void>;
+  /** Zmiana prędkości działającej misji [m/s] — robot przyspiesza / zwalnia od następnej komendy. */
+  setMissionSpeed(speed: number): Promise<void>;
   subscribe(listener: (event: StreamEvent) => void): () => void;
 
   /** Tryb manualny: łączy się ze Spotem, włącza silniki i robot wstaje (status connecting -> running).
@@ -150,3 +153,6 @@ export interface Api {
   /** Zrzut wszystkich kamer z końca misji (przy znalezieniu: zdjęcie przedmiotu + pozostałe kamery). */
   missionCapture(): Promise<MissionCapture>;
 }
+
+/** Zakres suwaka prędkości misji [m/s] — jak SPEED_MIN / SPEED_MAX w backendzie (params.py). */
+export const MISSION_SPEED = { min: 0.1, max: 0.5, step: 0.05, initial: 0.35 } as const;

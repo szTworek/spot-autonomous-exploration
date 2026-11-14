@@ -1,19 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
-import type { CameraSource, ManualLink, ManualState, SearchInfo, Snapshot, Velocity } from '../api/types';
-import { CameraFeed } from '../components/CameraFeed';
+import type { ManualLink, ManualState, SearchInfo, Snapshot, Velocity } from '../api/types';
+import {
+  Banner,
+  Chip,
+  ConsoleBar,
+  ConsoleBody,
+  LiveCam,
+  MANUAL_SPEED_KEY,
+  MapView,
+  Panel,
+  ProbCam,
+  ProbMapView,
+  Segmented,
+  SpeedSlider,
+  StopButton,
+  Tele,
+  VIEW_CAMERAS,
+  ViewTile,
+  isCamView,
+  useConsoleKeys,
+  useStoredNumber,
+  useViewSlots,
+  type Tone,
+  type ViewKey,
+} from '../components/Console';
 import { Joystick, type Stick } from '../components/Joystick';
-import { LiveImage, usePolledImage } from '../components/LiveImage';
-import { MapCanvas } from '../components/MapCanvas';
-import { CAMERAS, ConfirmSheet, Spinner } from '../components/ui';
+import { CAMERAS } from '../components/ui';
+import { formatDuration } from '../lib/grid';
 
 const SEND_MS = 100; // ~10 komend/s; backend zatrzymuje robota po 0,5 s ciszy
-const SPEEDS = [
-  { label: 'Wolno', factor: 0.35 },
-  { label: 'Średnio', factor: 0.65 },
-  { label: 'Szybko', factor: 1 },
-];
+/** Suwak prędkości: ułamek limitów backendu (max_vx, max_vy, max_rot), liniowo. */
+const FACTOR = { min: 0.1, max: 1, step: 0.05, initial: 0.35 };
 
 /** Klawisz -> [oś, znak]. W/S przód/tył, A/D obrót, Q/E krok w bok (strzałki jak W/S/A/D). */
 const KEYS: Record<string, [keyof Velocity, number]> = {
@@ -43,46 +62,58 @@ const isZero = (v: Velocity) => v.vx === 0 && v.vy === 0 && v.rot === 0;
 
 const IDLE: ManualState = { status: 'idle', running: false, error: null, velocity: null, limits: null, search: false };
 
-/** Główny widok: kamera albo mapa (tylko z szukaniem przedmiotu). */
-type View = CameraSource | 'map';
+/** Wynik sesji ręcznej z szukaniem — dla ekranu podsumowania. */
+export type ManualSummary = { snapshot: Snapshot | null; durationMs: number };
 
-function searchChip(search: SearchInfo | null | undefined): { label: string; tone: string } {
+function searchChip(search: SearchInfo | null | undefined): { label: string; tone: Tone } {
   if (search?.mode === 'FOUND') return { label: 'Znaleziono przedmiot', tone: 'found' };
   if (search?.mode === 'VERIFY') return { label: `Podejrzany obiekt · P=${search.probability.toFixed(2)}`, tone: 'verify' };
-  return { label: 'Szukanie przedmiotu', tone: 'wait' };
+  return { label: 'Szukanie przedmiotu', tone: 'muted' };
 }
 
-function phase(state: ManualState, starting: boolean): { label: string; tone: string } {
+function phase(state: ManualState, starting: boolean): { label: string; tone: Tone } {
   if (state.status === 'error') return { label: 'Błąd', tone: 'err' };
-  if (state.status === 'running') return { label: 'Sterowanie ręczne', tone: 'explore' };
+  if (state.status === 'running') return { label: 'Sterowanie ręczne', tone: 'manual' };
   if (state.status === 'stopped') return { label: 'Zatrzymany', tone: 'wait' };
   return { label: starting || state.status === 'connecting' ? 'Robot wstaje' : 'Tryb manualny', tone: 'wait' };
 }
 
 const fmt = (v: number) => (Math.abs(v) < 0.005 ? '0.00' : v.toFixed(2));
+const camLabel = (source: string) => CAMERAS.find((c) => c.source === source)!.label;
 
-/** search: sterowanie z szukaniem przedmiotu — mapa z zaznaczonym obiektem i P(obiekt) na mapie i zdjęciach. */
-export function Manual({ search, onExit }: { search: boolean; onExit: () => void }) {
+/** search: sterowanie z szukaniem przedmiotu — mapa z zaznaczonym obiektem i P(obiekt) na mapie i zdjęciach.
+ *  STOP kończy sesję od razu (bez potwierdzenia): z szukaniem -> onFinished (podsumowanie), bez -> onExit. */
+export function Manual({
+  search,
+  onExit,
+  onFinished,
+}: {
+  search: boolean;
+  /** Powrót na ekran startowy; notice = krótki komunikat (np. czas zakończonej sesji). */
+  onExit: (notice?: string) => void;
+  onFinished: (summary: ManualSummary) => void;
+}) {
   const [state, setState] = useState<ManualState>(IDLE);
   const [linkUp, setLinkUp] = useState(true);
   const [starting, setStarting] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [main, setMain] = useState<View>('frontleft');
+  const { main, slots, select } = useViewSlots('front', search ? ['map', 'prob', 'left', 'right', 'back'] : ['left', 'right', 'back']);
   const [layer, setLayer] = useState<'photo' | 'prob'>('photo');
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [speed, setSpeed] = useState(0);
+  const [factor, setFactor] = useStoredNumber(MANUAL_SPEED_KEY, FACTOR.initial, FACTOR.min, FACTOR.max);
   const [pressed, setPressed] = useState<Set<string>>(new Set());
-  const [confirm, setConfirm] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [blind, setBlind] = useState<string[]>([]);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
 
   const link = useRef<ManualLink | null>(null);
   const stick = useRef<Stick>({ x: 0, y: 0 });
   const keys = useRef<Set<string>>(new Set());
-  const speedRef = useRef(SPEEDS[0].factor);
+  const factorRef = useRef(factor);
   const sentZero = useRef(true);
+  const snapshotRef = useRef<Snapshot | null>(null);
 
-  speedRef.current = SPEEDS[speed].factor;
+  factorRef.current = factor;
   const ready = state.status === 'running' && linkUp;
   const readyRef = useRef(ready);
   readyRef.current = ready;
@@ -101,7 +132,10 @@ export function Manual({ search, onExit }: { search: boolean; onExit: () => void
     // Z szukaniem: mapa i wykrycie obiektu przychodzą strumieniem misji (/exploration/stream).
     const off = api.subscribe((event) => {
       if (event.type === 'status') setBlind(event.status.blindCameras);
-      else if (event.type === 'snapshot' && search) setSnapshot(event.snapshot);
+      else if (event.type === 'snapshot' && search) {
+        snapshotRef.current = event.snapshot;
+        setSnapshot(event.snapshot);
+      }
     });
     return () => {
       off();
@@ -110,10 +144,14 @@ export function Manual({ search, onExit }: { search: boolean; onExit: () => void
     };
   }, []);
 
+  useEffect(() => {
+    if (state.status === 'running' && startedAt === null) setStartedAt(Date.now());
+  }, [state.status, startedAt]);
+
   // Pętla komend: joystick + klawisze -> prędkość, ~10 razy/s. Puszczone sterowanie = jedno zero.
   useEffect(() => {
     const timer = setInterval(() => {
-      const v = currentVelocity(stick.current, keys.current, speedRef.current);
+      const v = currentVelocity(stick.current, keys.current, factorRef.current);
       if (!readyRef.current) return;
       if (!isZero(v)) {
         link.current?.send(v);
@@ -126,11 +164,12 @@ export function Manual({ search, onExit }: { search: boolean; onExit: () => void
     return () => clearInterval(timer);
   }, []);
 
-  // WASD / strzałki (pomijane, gdy fokus jest w polu tekstowym).
+  // WASD / strzałki (pomijane, gdy fokus jest w polu tekstowym albo na suwaku — strzałki przesuwają suwak).
   useEffect(() => {
     const sync = () => setPressed(new Set(keys.current));
     const down = (e: KeyboardEvent) => {
-      if (!(e.code in KEYS) || e.target instanceof HTMLInputElement) return;
+      const t = e.target;
+      if (!(e.code in KEYS) || (t instanceof HTMLInputElement && (t.type !== 'range' || e.code.startsWith('Arrow')))) return;
       e.preventDefault();
       if (!keys.current.has(e.code)) {
         keys.current.add(e.code);
@@ -164,185 +203,174 @@ export function Manual({ search, onExit }: { search: boolean; onExit: () => void
     return () => window.removeEventListener('beforeunload', guard);
   }, [state.running]);
 
-  async function exit() {
-    setConfirm(false);
+  function finish() {
+    const durationMs = startedAt ? Date.now() - startedAt : 0;
+    if (search) onFinished({ snapshot: snapshotRef.current, durationMs });
+    else onExit(durationMs > 0 ? `Sesja ręczna zakończona · ${formatDuration(durationMs)}` : undefined);
+  }
+
+  // STOP: zatrzymuje robota i kończy sesję od razu, bez potwierdzenia.
+  async function stop() {
+    if (stopping) return;
     keys.current.clear();
+    setPressed(new Set());
     stick.current = { x: 0, y: 0 };
-    if (!state.running) {
-      onExit();
+    link.current?.send(ZERO);
+    if (!state.running && state.status !== 'connecting' && !starting) {
+      finish();
       return;
     }
     setStopping(true);
     setError(null);
     try {
       await api.stopManual();
-      onExit();
+      finish();
     } catch (e) {
       setError((e as Error).message);
       setStopping(false);
     }
   }
 
+  const stepFactor = (direction: -1 | 1) =>
+    setFactor((f) => Math.min(FACTOR.max, Math.max(FACTOR.min, Math.round((f + direction * FACTOR.step) * 100) / 100)));
+
+  const failed = state.status === 'error' || (error !== null && !state.running);
+  useConsoleKeys({
+    onStop: failed || state.status === 'stopped' ? undefined : stop,
+    onView: select,
+    onSpeed: stepFactor,
+    onLayer: search ? () => setLayer((l) => (l === 'photo' ? 'prob' : 'photo')) : undefined,
+  });
+
   const { label, tone } = phase(state, starting);
   const vel = state.velocity ?? ZERO;
-  const camLabel = (source: CameraSource) => CAMERAS.find((c) => c.source === source)!.label;
-  const failed = state.status === 'error' || (error !== null && !state.running);
   const prob = search && layer === 'prob';
-  // Nakładka P(obiekt) tylko na główny widok (ostatnie zdjęcie kamery z mapą cieplną, co sekundę).
-  const probPhoto = usePolledImage(prob && main !== 'map' && state.running ? api.cameraProbabilityUrl(main) : null, 1000);
   const chip = searchChip(snapshot?.search);
   const found = snapshot?.search?.mode === 'FOUND';
+  const pct = Math.round(factor * 100);
+  const speedDisplay = state.limits ? `${(state.limits.vx * factor).toFixed(2)} m/s · ${pct}%` : `${pct}%`;
+
+  function content(view: ViewKey, isMain: boolean) {
+    if (view === 'map') return <MapView snapshot={snapshot} variant="live" legend={isMain} />;
+    if (view === 'prob') return <ProbMapView />;
+    return VIEW_CAMERAS[view].map((source) =>
+      isMain && prob ? (
+        <ProbCam key={`p-${source}`} source={source} label={camLabel(source)} active={state.running} />
+      ) : (
+        <LiveCam key={source} source={source} label={camLabel(source)} active={state.running} blind={blind.includes(source)} />
+      ),
+    );
+  }
+
+  const areas = search ? '"s0 s1" "s2 s3" "s4 control"' : '"s0 s1" "s2 control"';
 
   return (
-    <div className="screen manual">
-      <header className="bar mission-bar">
-        <span className={`status status-${tone}`}>
-          <span className="pulse" />
+    <div className="console">
+      <ConsoleBar>
+        <Chip tone={tone} pulse={state.status === 'running' || starting}>
           {label}
-        </span>
-        {search && state.status === 'running' ? <span className={`status status-${chip.tone}`}>{chip.label}</span> : null}
-        <span className="spacer" />
-        <div className="tele" aria-label="Prędkość robota">
-          <span>
-            <i>przód</i>
-            {fmt(vel.vx)} m/s
-          </span>
-          <span>
-            <i>bok</i>
-            {fmt(vel.vy)} m/s
-          </span>
-          <span>
-            <i>obrót</i>
-            {fmt(vel.rot)} rad/s
-          </span>
-        </div>
-      </header>
-
-      {!linkUp ? <div className="banner banner-err">Brak połączenia z serwerem — robot stoi</div> : null}
-      {failed ? <div className="banner banner-err">{state.error ?? error}</div> : null}
-      {found ? <div className="banner banner-found">Znaleziono przedmiot — zaznaczony na mapie</div> : null}
-
-      <div className="manual-main">
-        <div className="manual-view">
-          {search ? (
-            <div className="seg view-seg">
-              <button type="button" className={layer === 'photo' ? 'on' : ''} onClick={() => setLayer('photo')}>
-                {main === 'map' ? 'Mapa' : 'Obraz'}
-              </button>
-              <button type="button" className={layer === 'prob' ? 'on' : ''} onClick={() => setLayer('prob')}>
-                P(obiekt)
-              </button>
-            </div>
-          ) : null}
-          <div className="manual-stage">
-            {main === 'map' ? (
-              prob ? (
-                <LiveImage url={api.probabilityMapUrl()} label="P(obiekt) — czekam na dane z kamer" className="stage-fill map-img" />
-              ) : (
-                <div className="map stage-fill">
-                  <MapCanvas snapshot={snapshot} variant="live" />
-                </div>
-              )
-            ) : prob ? (
-              <CameraFeed
-                key={`prob-${main}`}
-                source={main}
-                label={probPhoto ? `${camLabel(main)} · P(obiekt)` : `${camLabel(main)} · P(obiekt) — czekam na dane`}
-                active
-                src={probPhoto}
-                main
-              />
-            ) : (
-              <CameraFeed
-                key={`main-${main}`}
-                source={main}
-                label={camLabel(main)}
-                active={state.running}
-                blind={blind.includes(main)}
-                main
-              />
-            )}
-          </div>
-        </div>
-
-        <aside className="manual-side">
-          <section className="section">
-            <span className="label">{search ? 'Kamery i mapa · kliknij, by powiększyć' : 'Kamery · kliknij, by powiększyć'}</span>
-            <div className={`feeds ${search ? 'feeds-5' : ''}`}>
-              {search && main !== 'map' ? (
-                <button type="button" className="feed feed-thumb map-tile" onClick={() => setMain('map')} aria-label="Pokaż mapę na dużym ekranie">
-                  <div className="map stage-fill">
-                    <MapCanvas snapshot={snapshot} variant="live" />
-                  </div>
-                  <span className="feed-cap">Mapa</span>
-                </button>
-              ) : null}
-              {CAMERAS.filter((c) => c.source !== main).map((c) => (
-                <CameraFeed
-                  key={c.source}
-                  source={c.source}
-                  label={c.label}
-                  active={state.running}
-                  blind={blind.includes(c.source)}
-                  onSelect={() => setMain(c.source)}
-                />
-              ))}
-            </div>
-          </section>
-
-          <section className="section">
-            <span className="label">Prędkość</span>
-            <div className="seg">
-              {SPEEDS.map((s, i) => (
-                <button key={s.label} type="button" className={speed === i ? 'on' : ''} onClick={() => setSpeed(i)}>
-                  {s.label}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <div className="pad">
-            <div className="joy-wrap">
-              <Joystick disabled={!ready} onChange={(s) => (stick.current = s)} />
-            </div>
-            <div className="keys" aria-label="Sterowanie klawiaturą">
-              {KEY_HINTS.map((k) => (
-                <span key={k.code} className={`key ${pressed.has(k.code) ? 'key-on' : ''} ${ready ? '' : 'key-off'}`}>
-                  <b>{k.key}</b>
-                  <i>{k.hint}</i>
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <span className="spacer" />
-          {error && state.running ? <p className="error">{error}</p> : null}
+        </Chip>
+        {search && state.status === 'running' ? <Chip tone={chip.tone}>{chip.label}</Chip> : null}
+        <Tele
+          items={[
+            ['przód', `${fmt(vel.vx)} m/s`],
+            ['bok', `${fmt(vel.vy)} m/s`],
+            ['obrót', `${fmt(vel.rot)} rad/s`],
+          ]}
+        />
+        <div className="cbar-end">
+          <SpeedSlider
+            id="manual-speed"
+            label="Prędkość maks."
+            value={factor}
+            min={FACTOR.min}
+            max={FACTOR.max}
+            step={FACTOR.step}
+            minLabel="10%"
+            maxLabel="100%"
+            display={speedDisplay}
+            onChange={setFactor}
+          />
           {failed || state.status === 'stopped' ? (
-            <button type="button" className="btn btn-ghost" onClick={onExit}>
+            <button type="button" className="cbtn" onClick={() => onExit()}>
               Wróć
             </button>
           ) : (
-            <button type="button" className="btn btn-stop" disabled={stopping} onClick={() => setConfirm(true)}>
-              {stopping ? <Spinner /> : null}
-              ZAKOŃCZ
-            </button>
+            <StopButton busy={stopping} onStop={stop} />
           )}
-        </aside>
-      </div>
+        </div>
+      </ConsoleBar>
 
-      {confirm ? (
-        <ConfirmSheet
-          title="Zakończyć tryb manualny?"
-          confirmLabel="Zatrzymaj i zakończ"
-          onConfirm={exit}
-          onCancel={() => setConfirm(false)}
-        />
-      ) : null}
+      {!linkUp ? <Banner tone="err">Brak połączenia z serwerem — robot stoi</Banner> : null}
+      {failed ? <Banner tone="err">{state.error ?? error}</Banner> : null}
+      {error && !failed ? <Banner tone="err">{error}</Banner> : null}
+      {found ? <Banner tone="found">Znaleziono przedmiot — zaznaczony na mapie</Banner> : null}
+
+      <ConsoleBody
+        areas={areas}
+        rows={search ? '1fr 1fr 1fr' : '1fr 1fr'}
+        main={
+          <ViewTile
+            view={main}
+            main
+            tools={
+              search && isCamView(main) ? (
+                <Segmented
+                  value={layer}
+                  options={[
+                    { value: 'photo', label: 'Obraz' },
+                    { value: 'prob', label: 'P(obiekt)' },
+                  ]}
+                  onChange={setLayer}
+                />
+              ) : null
+            }
+          >
+            {content(main, true)}
+          </ViewTile>
+        }
+      >
+        {slots.map((view, i) => (
+          <ViewTile key={view} view={view} area={`s${i}`} onSelect={() => select(view)}>
+            {content(view, false)}
+          </ViewTile>
+        ))}
+        <Panel area="control" title="Sterowanie">
+          <div className="cctl">
+            <Joystick disabled={!ready} onChange={(s) => (stick.current = s)} />
+            <div className="cctl-side">
+              <div className="keys" aria-label="Sterowanie klawiaturą">
+                {KEY_HINTS.map((k) => (
+                  <span key={k.code} className={`key ${pressed.has(k.code) ? 'key-on' : ''} ${ready ? '' : 'key-off'}`}>
+                    <b>{k.key}</b>
+                    <i>{k.hint}</i>
+                  </span>
+                ))}
+              </div>
+              <div className="cvel">
+                <span>
+                  <em>przód</em>
+                  {fmt(vel.vx)} m/s
+                </span>
+                <span>
+                  <em>bok</em>
+                  {fmt(vel.vy)} m/s
+                </span>
+                <span>
+                  <em>obrót</em>
+                  {fmt(vel.rot)} rad/s
+                </span>
+              </div>
+            </div>
+          </div>
+        </Panel>
+      </ConsoleBody>
     </div>
   );
 }
 
-/** Joystick: góra/dół = przód/tył, lewo/prawo = obrót. Klawisze sumują się z joystickiem. */
+/** Joystick: góra/dół = przód/tył, lewo/prawo = obrót. Klawisze sumują się z joystickiem.
+ *  factor (suwak) skaluje wszystkie osie liniowo; backend mnoży wynik przez swoje limity. */
 function currentVelocity(stick: Stick, keys: Set<string>, factor: number): Velocity {
   const v: Velocity = { vx: stick.y, vy: 0, rot: -stick.x };
   keys.forEach((code) => {

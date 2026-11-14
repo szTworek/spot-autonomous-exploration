@@ -8,6 +8,7 @@ export function Start({
   visionAvailable,
   onNext,
   onManual,
+  notice = null,
 }: {
   hostname: string;
   linkUp: boolean;
@@ -16,6 +17,8 @@ export function Start({
   onNext: () => void;
   /** search = sterowanie z szukaniem przedmiotu (najpierw zdjęcia przedmiotu). */
   onManual: (search: boolean) => void;
+  /** Krótki komunikat na górze (np. „Sesja ręczna zakończona · 06:40”). */
+  notice?: string | null;
 }) {
   const [ask, setAsk] = useState(false);
 
@@ -27,6 +30,11 @@ export function Start({
           <span className={`dot ${linkUp ? '' : 'dot-off'}`} />
           {linkUp ? `Połączono · ${hostname}` : 'Brak połączenia z serwerem'}
         </div>
+        {notice ? (
+          <p className="notice" role="status">
+            {notice}
+          </p>
+        ) : null}
         <div className="start-hero">
           <div className="mark" aria-hidden="true">
             <svg width="34" height="34" viewBox="0 0 34 34" fill="none" stroke="currentColor" strokeWidth="2.2">

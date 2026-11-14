@@ -6,6 +6,7 @@ import asyncio
 import logging
 from typing import Optional
 
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, HTTPException, Query, Response, WebSocket, WebSocketDisconnect, status
 from starlette.concurrency import run_in_threadpool
 
@@ -17,7 +18,7 @@ from services.autonomous_exploration.manager import (
 )
 from services.autonomous_exploration.cell_constants import UNKNOWN
 from services.autonomous_exploration.degraded_mode import parse_blind_cameras
-from services.autonomous_exploration.params import ExplorationParams
+from services.autonomous_exploration.params import SPEED_MAX, SPEED_MIN, ExplorationParams, rot_for_speed
 from services.camera_mapping.projection import GridSpec
 from services.manual_control.manager import manual_manager
 from services.camera_mapping.render import (
@@ -53,6 +54,14 @@ async def start_exploration(params: Optional[ExplorationParams] = None) -> dict:
             detail="Działa tryb manualny — zakończ go przed misją poszukiwania.",
         )
     effective = params or ExplorationParams()
+    if "v_max" in effective.model_fields_set:
+        if not SPEED_MIN <= effective.v_max <= SPEED_MAX:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Prędkość poza zakresem {SPEED_MIN:.2f}–{SPEED_MAX:.2f} m/s.",
+            )
+        if "v_rot_max" not in effective.model_fields_set:
+            effective = effective.model_copy(update={"v_rot_max": rot_for_speed(effective.v_max)})
     if not settings.vision:
         # Bez vision nie liczymy P(obiekt) — wątek kamer mapuje tylko kolory.
         effective = effective.model_copy(update={"object_probability": False})
@@ -85,6 +94,18 @@ async def stop_exploration() -> dict:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Brak aktywnej sesji eksploracji."
         )
+    return _status_payload()
+
+
+class SpeedRequest(BaseModel):
+    v_max: float = Field(ge=SPEED_MIN, le=SPEED_MAX, description="Max prędkość liniowa misji [m/s].")
+
+
+@router.post("/speed")
+async def set_exploration_speed(req: SpeedRequest) -> dict:
+    """Suwak prędkości w aplikacji: działa w trakcie misji, od następnej komendy ruchu."""
+    if not manager.set_speed(req.v_max):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Brak aktywnej sesji eksploracji.")
     return _status_payload()
 
 
