@@ -13,10 +13,12 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, RedirectResponse
+import numpy as np
 from PIL import Image
 from pydantic import BaseModel
 
 from services.autonomous_exploration.manager import manager
+from services.camera_mapping.upright import to_upright
 from services.object_probability.workbench import ObjectModelWorkbench, Point, WorkbenchBusyError
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -104,13 +106,15 @@ async def capture_reference(req: CaptureRequest) -> dict:
     """Zapisuje najnowsze zdjęcie z kamery Spota jako referencję — klatkę z podglądu na żywo
     (to, co widać na stronie), a bez podglądu ostatnią klatkę wątku mapowania.
 
-    Zapisywany jest oryginalny, nieobrócony obraz — w tej samej orientacji model widzi obraz na żywo.
+    Zapisywany jest obraz obrócony do pionu — w tej orientacji model widzi obraz na żywo
+    (services/camera_mapping/upright.py), tak jak zdjęcia przedmiotu z telefonu.
     """
     name = f"spot_{req.source}_{time.strftime('%Y%m%d_%H%M%S')}"
     preview = manager.get_camera_preview()
     frame = preview.latest(req.source) if preview is not None else None
     if frame is not None:
-        saved, duplicate = workbench.store.add(Image.open(io.BytesIO(frame.jpeg)), name)
+        rgb = np.asarray(Image.open(io.BytesIO(frame.jpeg)).convert("RGB"))
+        saved, duplicate = workbench.store.add(Image.fromarray(to_upright(rgb, req.source)), name)
         return {"name": saved, "duplicate": duplicate}
 
     worker = manager.get_camera_worker()
@@ -123,7 +127,7 @@ async def capture_reference(req: CaptureRequest) -> dict:
     projection = camera_state.projections.get(req.source)
     if projection is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Brak kamery {req.source}.")
-    saved, duplicate = workbench.store.add(Image.fromarray(projection.view.rgb), name)
+    saved, duplicate = workbench.store.add(Image.fromarray(to_upright(projection.view.rgb, req.source)), name)
     return {"name": saved, "duplicate": duplicate}
 
 

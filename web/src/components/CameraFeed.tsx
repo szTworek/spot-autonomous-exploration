@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { api } from '../api';
 import { usePolledImage } from './LiveImage';
+import { CAMERAS } from './ui';
 import type { CameraSource } from '../api/types';
 
 /** Obrót obrazu do pionu (jak ROTATION_ANGLE w przykładach Spot SDK: przednie kamery są zamontowane
@@ -161,5 +162,31 @@ export function CameraDialog({
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** Kafelki wszystkich kamer (ekran misji): obraz na żywo w pionie; onSelect = powiększenie. */
+export function CameraTiles({
+  active,
+  blind = [],
+  onSelect,
+}: {
+  active: boolean;
+  blind?: string[];
+  onSelect?: (source: CameraSource) => void;
+}) {
+  return (
+    <div className="cams">
+      {CAMERAS.map(({ source, label }) => (
+        <CameraFeed
+          key={source}
+          source={source}
+          label={label}
+          active={active}
+          blind={blind.includes(source)}
+          onSelect={onSelect ? () => onSelect(source) : undefined}
+        />
+      ))}
+    </div>
   );
 }

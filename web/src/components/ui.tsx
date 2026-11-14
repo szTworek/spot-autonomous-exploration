@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
-import { api } from '../api';
 import type { CameraSource } from '../api/types';
 import { loadImage } from '../lib/segment';
 
@@ -33,65 +32,6 @@ export const CAMERAS: { source: CameraSource; label: string }[] = [
   { source: 'right', label: 'Prawa' },
   { source: 'back', label: 'Tył' },
 ];
-
-const CAMERA_RETRY_MS = 3000;
-
-/** Podgląd kamer: w prod MJPEG z backendu, w mocku placeholdery. Kamera bez obrazu (jeszcze nie
- *  wystartowała, niesprawna) pokazuje placeholder i jest odpytywana ponownie co kilka sekund.
- *  onSelect: kliknięcie kafelka (np. powiększenie w oknie dialogowym). */
-export function CameraTiles({
-  active,
-  blind = [],
-  onSelect,
-}: {
-  active: boolean;
-  blind?: string[];
-  onSelect?: (source: CameraSource) => void;
-}) {
-  const [attempt, setAttempt] = useState<Record<string, number>>({});
-  const [failed, setFailed] = useState<Record<string, boolean>>({});
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
-
-  function onError(source: string) {
-    setFailed((f) => ({ ...f, [source]: true }));
-    timers.current.push(
-      setTimeout(() => {
-        setFailed((f) => ({ ...f, [source]: false }));
-        setAttempt((a) => ({ ...a, [source]: (a[source] ?? 0) + 1 }));
-      }, CAMERA_RETRY_MS),
-    );
-  }
-
-  return (
-    <div className="cams">
-      {CAMERAS.map(({ source, label }) => {
-        const base = active && !blind.includes(source) ? api.cameraUrl(source) : null;
-        const tile = !base ? (
-          <Placeholder label={label} className="cam-ph" />
-        ) : (
-          <figure className="cam">
-            {failed[source] ? null : <img src={`${base}?r=${attempt[source] ?? 0}`} alt="" onError={() => onError(source)} />}
-            <figcaption>{label}</figcaption>
-          </figure>
-        );
-        if (!onSelect) return <div key={source}>{tile}</div>;
-        return (
-          <button
-            key={source}
-            type="button"
-            className="cam-open"
-            onClick={() => onSelect(source)}
-            aria-label={`Powiększ kamerę ${label}`}
-          >
-            {tile}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 /** Zdjęcie z nałożoną maską (biały w PNG maski = obiekt, rysowany na niebiesko). */
 export function MaskedImage({
