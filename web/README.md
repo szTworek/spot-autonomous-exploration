@@ -114,5 +114,8 @@ Obecnie w `public/mock/demo/`: maski dla `IMG_2544`–`IMG_2547.jpeg` (zielone e
 - `backend/routers/manual.py` + `backend/services/manual_control/` — tryb manualny (sesja, deadman, podgląd kamer),
 - `backend/mock/manual.py` — tryb manualny bez robota (`SPOT_MODE=mock`),
 - `backend/routers/camera.py` — `live.mjpg` bierze podgląd z eksploracji albo z trybu manualnego,
+- `backend/services/camera_mapping/upright.py` — model P(obiekt) widzi zdjęcia z kamer obrócone do pionu (przednie
+  90° w prawo, prawa 180°, jak w przykładach Spot SDK), tak jak zdjęcia przedmiotu z telefonu; mapa P wraca do
+  orientacji surowego obrazu. Zdjęcia referencyjne z kamer Spota (`/object-model/api/capture`) też są zapisywane w pionie,
 - `backend/services/camera_mapping/capture.py` + `engine.py` — zrzut kamer przy FOUND / na koniec misji,
   `GET /exploration/capture` i `/exploration/capture/{kamera}.jpg` w `backend/routers/exploration.py`.

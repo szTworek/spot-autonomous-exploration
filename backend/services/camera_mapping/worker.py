@@ -25,6 +25,7 @@ from .layers import OBSTACLE_MAX_HEIGHT_M, ColourLayer, MatchStats, ProbabilityL
 from .projection import GridSpec, ViewProjection, pixel_ray_odom, project_pixel, project_view
 from .search_belief import DetectorModel, SearchBelief, pixel_angle_ratio
 from .spot_capture import capture_responses, responses_to_views, start_capture
+from .upright import check_against_pose, from_upright, to_upright
 
 LOGGER = logging.getLogger(__name__)
 
@@ -231,7 +232,12 @@ class CameraMappingWorker(threading.Thread):
             }
             if self._probability_model is not None:
                 inference_started = time.perf_counter()
-                pixel_probability = self._probability_model.predict_pixels(view.rgb)
+                # Model widzi obraz w pionie (jak zdjęcia referencyjne), mapa wraca do orientacji surowego
+                # obrazu, bo w niej są projekcja i głębia (upright.py).
+                check_against_pose(view.source, view.odom_T_cam)
+                pixel_probability = from_upright(
+                    self._probability_model.predict_pixels(to_upright(view.rgb, view.source)), view.source
+                )
                 inference_s += time.perf_counter() - inference_started
                 probabilities[view.source] = pixel_probability
                 p_parts.append(pixel_probability[projection.v[keep], projection.u[keep]])

@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 
 import { api } from '../api';
 import type { CameraSource, Snapshot, StatusInfo } from '../api/types';
-import { CameraDialog } from '../components/CameraFeed';
+import { CameraDialog, CameraTiles } from '../components/CameraFeed';
 import { LiveImage, useMedia } from '../components/LiveImage';
 import { MapCanvas } from '../components/MapCanvas';
-import { CAMERAS, CameraTiles } from '../components/ui';
+import { CAMERAS } from '../components/ui';
 import { formatDuration, formatMeters, polylineLength } from '../lib/grid';
 
 type Props = {
