@@ -146,6 +146,12 @@ class ExplorationManager:
             return None
         return engine.camera_worker
 
+    def get_capture(self) -> Optional[Any]:
+        """Zrzut kamer z końca bieżącej / ostatniej misji (MissionCapture) albo None."""
+        with self._lock:
+            engine = self._engine
+        return getattr(engine, "capture", None) if engine is not None else None
+
 
 # Singleton współdzielony przez routery.
 manager = ExplorationManager()

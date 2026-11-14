@@ -34,6 +34,7 @@ from bosdyn.client.ray_cast import RayCastClient
 from bosdyn.client.robot_command import RobotCommandClient
 from bosdyn.client.robot_state import RobotStateClient
 
+from services.camera_mapping.capture import MissionCapture, capture_cameras
 from services.camera_mapping.preview import CameraPreview
 from services.camera_mapping.projection import GridSpec
 from services.camera_mapping.search_belief import DetectorModel
@@ -236,6 +237,7 @@ class ExplorationEngine:
         self._camera_worker: Optional[CameraMappingWorker] = None
         self._camera_preview: Optional[CameraPreview] = None
         self._search_info: Optional[dict] = None  # tryb przeszukiwania do snapshotu (goal_strategy="belief")
+        self._capture: Optional[MissionCapture] = None  # zrzut kamer na koniec misji (ekran wyniku)
 
     # --- API stanu (thread-safe) ---
 
@@ -270,6 +272,27 @@ class ExplorationEngine:
     def camera_preview(self) -> Optional[CameraPreview]:
         with self._lock:
             return self._camera_preview
+
+    @property
+    def capture(self) -> Optional[MissionCapture]:
+        with self._lock:
+            return self._capture
+
+    def _take_capture(self, found: bool) -> None:
+        """Zrzut wszystkich kamer (raz na misję): przy FOUND z zaznaczonym obiektem, inaczej na końcu."""
+        if self.capture is not None:
+            return
+        target = None
+        if found and self._search_info and self._search_info.get("target"):
+            tx, ty = self._search_info["target"]
+            target = (float(tx), float(ty))
+        try:
+            capture = capture_cameras(self.camera_preview, self.camera_worker, found, target)
+        except Exception:  # noqa: BLE001 - zrzut nie może zepsuć zakończenia misji
+            LOGGER.exception("Nie udało się zrobić zrzutu kamer.")
+            return
+        with self._lock:
+            self._capture = capture
 
     def _latest_cells(self) -> Optional[np.ndarray]:
         snapshot = self.get_latest_snapshot()
@@ -624,6 +647,7 @@ class ExplorationEngine:
                         LOGGER.info(message)
                         if not params.dry_run:
                             stop_robot(command_client)
+                        self._take_capture(found=True)  # zanim aplikacja dostanie FOUND i zapyta o zdjęcie
                         self._publish(
                             self._build_snapshot(
                                 iteration, STATUS_FINISHED, cell_map, origin_xy, map_extent, body_xy, yaw,
@@ -894,6 +918,7 @@ class ExplorationEngine:
                     if self.status == STATUS_RUNNING:
                         self._set_status(STATUS_FINISHED)
         finally:
+            self._take_capture(found=False)  # ostatnia chwila misji (gdy obiektu nie znaleziono)
             self._stop_camera_worker()
             try:
                 estop_keep_alive.shutdown()

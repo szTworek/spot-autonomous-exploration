@@ -31,9 +31,9 @@ W mocku tempo misji można przyspieszyć parametrem adresu, np. `http://localhos
 | Połączenie ze Spotem | `POST /connection` — logowanie do robota (bez ruszania nim) | udawane |
 | Zdjęcia, maski, edytor | `/object-model/*` (SAM, DINOv2; wymaga `requirements-vision.txt`) | zdjęcia demo: prawdziwe maski SAM z Colaba; inne: prosta segmentacja po kolorze |
 | Mapa, trasa, cel, Weryfikacja, wynik | `/exploration/stream` | nagranie prawdziwego `ExplorationEngine` na symulowanym Spocie |
-| Kamery | podgląd na żywo (MJPEG) | placeholdery |
+| Kamery | podgląd na żywo (MJPEG), kliknięcie = powiększenie w oknie | placeholdery (też w oknie) |
 | Tryb manualny (joystick / WASD) | `POST /manual/start`, komendy przez `WS /manual/control` | udawane wstawanie, prędkość tylko w telemetrii, kamery = placeholdery |
-| Zdjęcie przedmiotu | placeholder | `public/mock/demo/found.jpg` — mapa cieplna modelu Alberta z Colaba |
+| Zrzut kamer na ekranie wyniku | `GET /exploration/capture` — wszystkie kamery z chwili FOUND (kamera z przedmiotem: okrąg wokół niego) albo z końca misji | zdjęcie przedmiotu = `public/mock/demo/found.jpg` (mapa cieplna modelu Alberta z Colaba), reszta placeholdery |
 | Prawdopodobieństwo | placeholder | placeholder |
 
 Mapa jest rysowana tym samym kodem w obu trybach, z tych samych pól strumienia.
@@ -99,4 +99,6 @@ Obecnie w `public/mock/demo/`: maski dla `IMG_2544`–`IMG_2547.jpeg` (zielone e
 - `backend/main.py` — import i podpięcie routerów `connection` i `manual`,
 - `backend/routers/manual.py` + `backend/services/manual_control/` — tryb manualny (sesja, deadman, podgląd kamer),
 - `backend/mock/manual.py` — tryb manualny bez robota (`SPOT_MODE=mock`),
-- `backend/routers/camera.py` — `live.mjpg` bierze podgląd z eksploracji albo z trybu manualnego.
+- `backend/routers/camera.py` — `live.mjpg` bierze podgląd z eksploracji albo z trybu manualnego,
+- `backend/services/camera_mapping/capture.py` + `engine.py` — zrzut kamer przy FOUND / na koniec misji,
+  `GET /exploration/capture` i `/exploration/capture/{kamera}.jpg` w `backend/routers/exploration.py`.
