@@ -9,10 +9,13 @@ Podgląd w przeglądarce: panel GET /debug
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
+import logging
 import time
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, HTTPException, Query, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -33,13 +36,15 @@ from services.camera_mapping.render import (
 from services.camera_mapping.upright import point_from_upright, point_to_upright, upright_jpeg, upright_pil
 from services.camera_mapping.worker import CameraMappingState, CameraMappingWorker
 
+LOGGER = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/exploration/camera", tags=["camera"])
 
 _NO_CACHE = {"Cache-Control": "no-store"}
 
 
 class PixelRequest(BaseModel):
-    u: int = Field(ge=0, description="Kolumna piksela w obrazie w pionie (jak z frame.jpg / image.jpg).")
+    u: int = Field(ge=0, description="Kolumna piksela w obrazie w pionie (jak z podglądu /stream / image.jpg).")
     v: int = Field(ge=0, description="Wiersz piksela.")
 
 
@@ -210,22 +215,73 @@ async def camera_live(source: str) -> StreamingResponse:
     return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame", headers=_NO_CACHE)
 
 
-@router.get("/{source}/frame.jpg")
-async def camera_frame(source: str, after: Optional[int] = None) -> Response:
-    """Ostatnia klatka podglądu na żywo (aplikacja odpytuje co ~150 ms).
+@router.websocket("/stream")
+async def camera_stream(websocket: WebSocket) -> None:
+    """Podgląd na żywo dla aplikacji: klatki wszystkich subskrybowanych kamer jednym WebSocketem.
 
-    Zamiast strumienia MJPEG, bo każdy strumień trzyma na stałe jedno z 6 połączeń HTTP/1.1,
-    które przeglądarka otwiera do serwera: przy 5 kamerach na ekranie misji obrazy P(obiekt)
-    i mapa czekały w kolejce. `after` = numer ostatniej klatki z nagłówka X-Frame-Seq —
-    gdy nowej jeszcze nie ma, 204 bez treści. 404 = brak działającego podglądu (ponów później).
+    Klient -> serwer (tekst): {"type": "subscribe", "sources": ["frontleft", ...]} — pełna lista,
+    wysyłana przy każdej zmianie (pusta = nic).
+    Serwer -> klient:
+      binarnie: [1 bajt n][n bajtów nazwy kamery (ASCII)][JPEG w pionie] — nowa klatka, wysyłana
+                zaraz po tym, jak wątek podglądu ją pobierze z robota;
+      tekst:    {"type": "lost", "source": ...} — kamera, która dawała obraz, nie ma już działającego
+                podglądu (koniec sesji); aplikacja pokazuje placeholder do kolejnej klatki.
+
+    Jedno połączenie zamiast odpytywania frame.jpg na kamerę: klatka nie czeka na kolejne zapytanie
+    (odpytywanie co 150 ms przy klatkach co 100-200 ms dawało nierówne odstępy) i nie zajmuje żadnego
+    z 6 połączeń HTTP/1.1 przeglądarki, więc obrazy P(obiekt) i mapa nie stoją w kolejce. Wolny klient
+    nie dostaje zaległości: send czeka, a pętla zawsze wysyła tylko najnowszą klatkę kamery.
+    Przy zmianie sesji (manual <-> eksploracja) podgląd jest szukany od nowa w każdym obiegu.
     """
-    preview = _live_preview(source)
-    if preview is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Brak podglądu tej kamery.")
-    frame = preview.latest(source)
-    if frame is None or frame.seq == after:
-        return Response(status_code=status.HTTP_204_NO_CONTENT, headers=_NO_CACHE)
-    return Response(frame.jpeg, media_type="image/jpeg", headers={**_NO_CACHE, "X-Frame-Seq": str(frame.seq)})
+    await websocket.accept()
+    subscribed: set[str] = set()
+
+    async def receive() -> None:
+        while True:
+            try:
+                message = json.loads(await websocket.receive_text())
+            except (ValueError, TypeError):
+                continue  # uszkodzona wiadomość — zostaje poprzednia subskrypcja
+            if isinstance(message, dict) and message.get("type") == "subscribe":
+                sources = message.get("sources")
+                if isinstance(sources, list):
+                    subscribed.clear()
+                    subscribed.update(s for s in sources if isinstance(s, str) and 0 < len(s.encode()) < 256)
+
+    receiver = asyncio.create_task(receive())
+    sent: dict[str, tuple[CameraPreview, int]] = {}  # kamera -> (podgląd, numer) ostatnio wysłanej klatki
+    try:
+        while not receiver.done():
+            for source in list(subscribed):
+                preview = _live_preview(source)
+                frame = preview.latest(source) if preview is not None else None
+                if frame is None:
+                    if sent.pop(source, None) is not None:
+                        await websocket.send_text(json.dumps({"type": "lost", "source": source}))
+                    continue
+                last = sent.get(source)
+                if last is not None and last[0] is preview and last[1] == frame.seq:
+                    continue
+                sent[source] = (preview, frame.seq)
+                name = source.encode()
+                await websocket.send_bytes(bytes([len(name)]) + name + frame.jpeg)
+            for source in [s for s in sent if s not in subscribed]:
+                del sent[source]
+            await asyncio.sleep(_STREAM_POLL_S)
+    except WebSocketDisconnect:
+        pass
+    except Exception:  # noqa: BLE001 - zerwane połączenie w trakcie wysyłania
+        LOGGER.debug("WebSocket podglądu kamer zamknięty z błędem.", exc_info=True)
+    finally:
+        receiver.cancel()
+        with contextlib.suppress(BaseException):
+            await receiver
+        with contextlib.suppress(RuntimeError):
+            await websocket.close()
+
+
+# Co ile strumień sprawdza, czy wątek podglądu ma nowe klatki [s] — tyle najwyżej czeka klatka.
+_STREAM_POLL_S = 0.02
 
 
 # Ile strumień MJPEG czeka na podgląd kolejnej sesji, zanim się zamknie [s].

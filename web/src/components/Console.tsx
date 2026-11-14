@@ -364,7 +364,7 @@ const LOST_MS = 3000;
 
 /** Kamera na żywo z wiekiem klatki (po 1 s pomarańczowy, po 3 s „brak obrazu”). */
 export function LiveCam({ source, label, active, blind }: { source: CameraSource; label: string; active: boolean; blind: boolean }) {
-  const frame = useLiveFrame(active && !blind ? api.cameraUrl(source) : null);
+  const frame = useLiveFrame(active && !blind ? source : null);
   const last = useRef(0);
   const [, force] = useState(0);
   useEffect(() => {

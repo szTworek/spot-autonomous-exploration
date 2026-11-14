@@ -50,7 +50,7 @@ class ManualParams(BaseModel):
     deadman_s: float = Field(
         default=0.5, gt=0.0, le=2.0, description="Po tylu sekundach bez komendy z aplikacji robot staje."
     )
-    camera_preview_hz: float = Field(default=5.0, ge=0.0, description="Podgląd kamer [kl./s]; 0 = wyłączony.")
+    camera_preview_hz: float = Field(default=10.0, ge=0.0, description="Podgląd kamer [kl./s]; 0 = wyłączony.")
     stand_timeout: float = Field(default=10.0, gt=0.0, description="Limit czasu na wstanie [s].")
     blind_cameras: list[str] = Field(default_factory=list, description="Kamery, których nie odpytujemy.")
     search: bool = Field(

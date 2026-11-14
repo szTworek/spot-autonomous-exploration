@@ -51,9 +51,9 @@ class ExplorationParams(BaseModel):
     camera_mapping: bool = Field(default=True, description="Uruchom wątek mapowania kamer.")
     camera_period: float = Field(default=1.0, gt=0.0, description="Okres cyklu kamer [s].")
     camera_preview_hz: float = Field(
-        default=5.0,
+        default=10.0,
         ge=0.0,
-        description="Podgląd kamer na żywo (same JPEG-i, bez głębi) [kl./s]; 0 = wyłączony.",
+        description="Podgląd kamer na żywo (same JPEG-i, bez głębi, ~1.3 MB/s przy 10) [kl./s]; 0 = wyłączony.",
     )
     camera_sources: list[str] = Field(
         default_factory=lambda: ["frontleft", "frontright", "left", "right", "back"],
