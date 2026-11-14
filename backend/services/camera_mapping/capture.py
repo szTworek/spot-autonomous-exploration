@@ -5,7 +5,8 @@ na zdjęciu czerwony okrąg wokół obiektu — to „zdjęcie przedmiotu”. Po
 z tej samej chwili. Gdy obiektu nie znaleziono, zrzut to po prostu ostatnie klatki ze wszystkich kamer.
 
 Klatki biorę z podglądu na żywo (świeże JPEG-i, kilka kl./s), a gdy go nie ma — z ostatniego cyklu
-mapowania kamer.
+mapowania kamer. Przy VISION=on zrzut ma też drugą wersję każdego zdjęcia: z nałożoną mapą cieplną
+P(obiekt) z modelu (ostatni cykl mapowania kamer).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from PIL import Image, ImageDraw
 
 from .preview import CameraPreview
 from .projection import point_to_pixel
-from .render import view_jpeg
+from .render import overlay_image, to_jpeg, view_jpeg
 from .worker import CameraMappingState, CameraMappingWorker
 
 LOGGER = logging.getLogger(__name__)
@@ -38,6 +39,7 @@ class MissionCapture:
     frames: dict[str, bytes] = field(default_factory=dict)  # kamera -> JPEG (oryginalna orientacja)
     object_camera: Optional[str] = None  # kamera, na której jest obiekt (z zaznaczeniem)
     target: Optional[tuple[float, float]] = None  # cel w odom [m]
+    probability_frames: dict[str, bytes] = field(default_factory=dict)  # kamera -> JPEG z mapą P(obiekt)
 
     def to_dict(self) -> dict:
         return {
@@ -47,6 +49,7 @@ class MissionCapture:
             "object_camera": self.object_camera,
             "target": list(self.target) if self.target else None,
             "cameras": sorted(self.frames),
+            "probability_cameras": sorted(self.probability_frames),
         }
 
 
@@ -57,6 +60,8 @@ def capture_cameras(
     target: Optional[tuple[float, float]],
 ) -> MissionCapture:
     state = worker.get_state() if worker is not None else None
+    if state is not None and not hasattr(state, "projections"):
+        state = None  # atrapa wątku kamer (symulator web/tools) — bez zdjęć
     frames: dict[str, bytes] = {}
     if state is not None:
         for source, projection in state.projections.items():
@@ -67,14 +72,29 @@ def capture_cameras(
             if frame is not None:
                 frames[source] = frame.jpeg  # świeższe niż cykl mapowania
 
+    probability_frames: dict[str, bytes] = {}
+    if state is not None and state.probabilities:
+        cell_map = worker.latest_cell_map() if worker is not None else None
+        for source, probability in state.probabilities.items():
+            projection = state.projections.get(source)
+            if projection is None:
+                continue
+            try:
+                image = overlay_image(projection, state.grid, cell_map, mode="probability", probability=probability)
+                probability_frames[source] = to_jpeg(image)
+            except Exception:  # noqa: BLE001 - bez nakładki zostaje zwykłe zdjęcie
+                LOGGER.warning("Nie udało się nałożyć P(obiekt) na zdjęcie %s.", source, exc_info=True)
+
     object_camera = None
     if found and state is not None:
         located = _locate_object(state, target)
         if located is not None:
             object_camera, (u, v), size = located
-            if object_camera in frames:
+            for store in (frames, probability_frames):
+                if object_camera not in store:
+                    continue
                 try:
-                    frames[object_camera] = _mark_object(frames[object_camera], u, v, size)
+                    store[object_camera] = _mark_object(store[object_camera], u, v, size)
                 except Exception:  # noqa: BLE001 - bez zaznaczenia zdjęcie dalej jest użyteczne
                     LOGGER.warning("Nie udało się zaznaczyć obiektu na zdjęciu.", exc_info=True)
         else:
@@ -87,7 +107,7 @@ def capture_cameras(
         ", ".join(sorted(frames)) or "brak klatek",
         object_camera or "—",
     )
-    return MissionCapture(time.time(), found, frames, object_camera, target)
+    return MissionCapture(time.time(), found, frames, object_camera, target, probability_frames)
 
 
 def _locate_object(

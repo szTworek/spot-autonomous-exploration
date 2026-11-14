@@ -121,6 +121,7 @@ class ExplorationManager:
             "iteration": engine.iteration,
             "error": engine.error,
             "goal_strategy": engine.params.goal_strategy,
+            "object_probability": engine.params.object_probability,  # czy misja liczy P(obiekt)
             "search": snapshot.search if snapshot is not None else None,  # tryb EXPLORE/VERIFY/FOUND + cel
             "message": snapshot.message if snapshot is not None else None,
         }
@@ -145,6 +146,11 @@ class ExplorationManager:
         if engine is None:
             return None
         return engine.camera_worker
+
+    def get_engine(self) -> Optional[Any]:
+        """Bieżący / ostatni silnik (np. do komend trybu manualnego z szukaniem)."""
+        with self._lock:
+            return self._engine
 
     def get_capture(self) -> Optional[Any]:
         """Zrzut kamer z końca bieżącej / ostatniej misji (MissionCapture) albo None."""

@@ -74,6 +74,13 @@ class ExplorationParams(BaseModel):
         description="Plik object_model.pkl (ścieżka względna liczona od katalogu backend/).",
     )
 
+    # --- Sterowanie: auto = silnik planuje i jedzie sam; manual = robot jedzie według komend z aplikacji
+    # (tryb manualny z szukaniem przedmiotu), a silnik tylko mapuje, liczy P(obiekt) i wykrywa obiekt. ---
+    control: Literal["auto", "manual"] = Field(default="auto", description="auto = eksploracja, manual = joystick.")
+    manual_sender_hz: float = Field(
+        default=10.0, ge=0.0, description="control=manual: komendy ruchu z osobnego wątku [Hz]; 0 = co iterację pętli."
+    )
+
     # --- Wybór celu sterowany mapą przeszukania (search_goals.py, PROBABILITY_SEARCH_PLAN.md) ---
     goal_strategy: Literal["frontier", "belief"] = Field(
         default="frontier",

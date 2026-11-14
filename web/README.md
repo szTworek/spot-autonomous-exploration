@@ -34,14 +34,28 @@ W mocku tempo misji można przyspieszyć parametrem adresu, np. `http://localhos
 | Kamery | podgląd na żywo (MJPEG), kliknięcie = powiększenie w oknie | placeholdery (też w oknie) |
 | Tryb manualny (joystick / WASD) | `POST /manual/start`, komendy przez `WS /manual/control` | udawane wstawanie, prędkość tylko w telemetrii, kamery = placeholdery |
 | Zrzut kamer na ekranie wyniku | `GET /exploration/capture` — wszystkie kamery z chwili FOUND (kamera z przedmiotem: okrąg wokół niego) albo z końca misji | zdjęcie przedmiotu = `public/mock/demo/found.jpg` (mapa cieplna modelu Alberta z Colaba), reszta placeholdery |
-| Prawdopodobieństwo | placeholder | placeholder |
+| Prawdopodobieństwo (tylko z backendem `VISION=on`) | mapa `map.png?layer=probability`, zdjęcia `overlay.png?mode=probability`, zrzut `capture/{kamera}.jpg?layer=probability` — wymaga backendu z `VISION=on` | placeholdery (zdjęcie przedmiotu = `found.jpg`) |
 
 Mapa jest rysowana tym samym kodem w obu trybach, z tych samych pól strumienia.
 
+## Prawdopodobieństwo (vision)
+
+Zakładki z prawdopodobieństwem (mapa P(obiekt) w misji, zdjęcia z mapą cieplną na ekranie wyniku) pojawiają się
+same, gdy backend działa z `VISION=on` (pole `vision` w `/exploration/status`). Z `VISION=off` ich nie ma.
+
 ## Tryb manualny
 
-Na ekranie startowym przycisk **Tryb manualny**. Robot wstaje, a aplikacja pokazuje wszystkie kamery —
-kliknięcie miniatury przenosi ją na duży ekran.
+Na ekranie startowym przycisk **Tryb manualny**. Gdy backend ma `VISION=on`, aplikacja pyta, czy szukać przedmiotu:
+
+- **Nie — samo sterowanie**: robot wstaje, aplikacja pokazuje wszystkie kamery — kliknięcie miniatury przenosi
+  ją na duży ekran,
+- **Tak — prześlij zdjęcia przedmiotu**: najpierw zdjęcia i model (jak przed misją), potem sterowanie z szukaniem.
+  Sesja działa w silniku eksploracji z `control="manual"` (`POST /manual/start {"search": true}`): robot jedzie
+  według komend z aplikacji, a silnik mapuje, liczy P(obiekt) i wykrywa obiekt (EXPLORE → VERIFY → FOUND), bez
+  planowania trasy i bez kończenia misji po znalezieniu. Wśród miniatur jest **Mapa** (z zaznaczonym podejrzanym /
+  znalezionym obiektem), a przełącznik **Obraz / P(obiekt)** nakłada prawdopodobieństwo na główny widok (kamerę
+  albo mapę). W mocku robot jeździ po mapie z nagrania misji, a przedmiot wykrywa się po obejrzeniu go z bliska
+  z dwóch miejsc.
 
 - telefon: kółko (joystick) — góra/dół = przód/tył, lewo/prawo = obrót,
 - komputer: `W`/`S` przód/tył, `A`/`D` obrót, `Q`/`E` krok w bok (strzałki jak WASD),

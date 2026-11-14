@@ -12,7 +12,19 @@ import { Start } from './screens/Start';
 
 type Screen = 'connect' | 'start' | 'photos' | 'editor' | 'mission' | 'result' | 'manual';
 
-const IDLE: StatusInfo = { status: 'idle', running: false, iteration: 0, error: null, message: null, search: null, blindCameras: [] };
+/** Po co są zdjęcia przedmiotu: misja autonomiczna albo tryb manualny z szukaniem. */
+type PhotosFor = 'mission' | 'manual';
+
+const IDLE: StatusInfo = {
+  status: 'idle',
+  running: false,
+  iteration: 0,
+  error: null,
+  message: null,
+  search: null,
+  blindCameras: [],
+  visionAvailable: false,
+};
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('connect');
@@ -22,6 +34,11 @@ export default function App() {
   const [status, setStatus] = useState<StatusInfo>(IDLE);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
+  // Wykrywanie obiektu (P(obiekt)) w misji: wybór na ekranie zdjęć, domyślnie włączone, gdy backend je ma.
+  // Prawdopodobieństwo widać, gdy backend ma wykrywanie obiektu (VISION=on) — zapamiętane przy starcie misji.
+  const [missionVision, setMissionVision] = useState(false);
+  const [photosFor, setPhotosFor] = useState<PhotosFor>('mission');
+  const [manualSearch, setManualSearch] = useState(false);
   const [result, setResult] = useState<{ outcome: Outcome; durationMs: number; error: string | null } | null>(null);
 
   // Strumień jest jeden na całą aplikację; klatki trafiają do misji dopiero po jej starcie.
@@ -67,6 +84,7 @@ export default function App() {
   );
 
   function missionStarted() {
+    setMissionVision(status.visionAvailable);
     snapshotRef.current = null;
     startedRef.current = null;
     setSnapshot(null);
@@ -93,13 +111,25 @@ export default function App() {
         <Start
           hostname={hostname}
           linkUp={linkUp}
-          onNext={() => setScreen('photos')}
-          onManual={() => setScreen('manual')}
+          visionAvailable={status.visionAvailable}
+          onNext={() => {
+            setPhotosFor('mission');
+            setScreen('photos');
+          }}
+          onManual={(search) => {
+            setManualSearch(search);
+            if (search) {
+              setPhotosFor('manual');
+              setScreen('photos');
+            } else {
+              setScreen('manual');
+            }
+          }}
         />
       );
       break;
     case 'manual':
-      content = <Manual onExit={() => setScreen('start')} />;
+      content = <Manual search={manualSearch} onExit={() => setScreen('start')} />;
       break;
     case 'photos':
       content = (
@@ -109,7 +139,15 @@ export default function App() {
             setEditing(ref);
             setScreen('editor');
           }}
-          onStarted={missionStarted}
+          startLabel={photosFor === 'manual' ? 'Steruj i szukaj przedmiotu' : 'Szukaj obiektu'}
+          onReady={async () => {
+            if (photosFor === 'manual') {
+              setScreen('manual'); // ekran sterowania sam uruchamia sesję z szukaniem
+              return;
+            }
+            await api.startMission();
+            missionStarted();
+          }}
         />
       );
       break;
@@ -117,7 +155,7 @@ export default function App() {
       content = editing ? <MaskEditor reference={editing} onClose={() => setScreen('photos')} /> : null;
       break;
     case 'mission':
-      content = <Mission status={status} snapshot={snapshot} startedAt={startedAt} linkUp={linkUp} />;
+      content = <Mission status={status} snapshot={snapshot} startedAt={startedAt} linkUp={linkUp} vision={missionVision} />;
       break;
     case 'result':
       content = result ? (
@@ -126,11 +164,15 @@ export default function App() {
           snapshot={snapshot}
           durationMs={result.durationMs}
           error={result.error}
+          vision={missionVision}
           onRetry={async () => {
             await api.startMission();
             missionStarted();
           }}
-          onNewExploration={() => setScreen('photos')}
+          onNewExploration={() => {
+            setPhotosFor('mission');
+            setScreen('photos');
+          }}
           onHome={() => setScreen('start')}
         />
       ) : null;

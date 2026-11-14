@@ -1,7 +1,11 @@
 """Tryb manualny: start/stop sesji i sterowanie prędkością przez WebSocket.
 
-POST /manual/start   -> łączy się ze Spotem, włącza silniki, robot wstaje (status connecting -> running)
-POST /manual/stop    -> zatrzymuje robota, zwalnia lease
+POST /manual/start   -> łączy się ze Spotem, włącza silniki, robot wstaje (status connecting -> running).
+                        {"search": true} (wymaga VISION=on i zbudowanego modelu przedmiotu): sterowanie
+                        z szukaniem przedmiotu — sesja działa w silniku eksploracji (control="manual"), więc
+                        mapa, P(obiekt), wykrycie obiektu i zrzut kamer idą tymi samymi endpointami co w misji
+                        (/exploration/stream, /exploration/map.png, /exploration/camera/..., /exploration/capture)
+POST /manual/stop    -> zatrzymuje robota, zwalnia lease (zwykłą sesję albo tę z szukaniem)
 GET  /manual/status  -> stan sesji
 WS   /manual/control -> aplikacja wysyła {"type": "velocity", "vx", "vy", "rot"} (każde w [-1, 1],
                         vx = przód, vy = w lewo, rot = obrót w lewo), ~10 razy/s, póki trzyma sterowanie;
@@ -21,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from config import get_settings
 from services.autonomous_exploration.degraded_mode import parse_blind_cameras
 from services.manual_control.manager import ManualBusyError, ManualConfigError, manual_manager
+from services.autonomous_exploration.params import ExplorationParams
 from services.manual_control.session import ManualParams
 
 LOGGER = logging.getLogger(__name__)
@@ -34,6 +39,8 @@ _STATUS_PERIOD_S = 1.0
 async def start_manual(params: Optional[ManualParams] = None) -> dict:
     settings = get_settings()
     effective = params or ManualParams()
+    if effective.search:
+        return await _start_with_search()
     blind = parse_blind_cameras(settings.blind_cameras)
     if blind and not effective.blind_cameras:
         effective = effective.model_copy(update={"blind_cameras": blind})
@@ -53,9 +60,24 @@ async def start_manual(params: Optional[ManualParams] = None) -> dict:
     return manual_manager.get_status()
 
 
+async def _start_with_search() -> dict:
+    from routers.exploration import start_exploration  # import tu: routers/exploration importuje manual_manager
+
+    if not get_settings().vision:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Szukanie przedmiotu wymaga backendu z VISION=on.",
+        )
+    if manual_manager.is_running():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Tryb manualny już działa.")
+    await start_exploration(ExplorationParams(goal_strategy="belief", control="manual"))
+    manual_manager.mark_search_started()
+    return manual_manager.get_status()
+
+
 @router.post("/stop")
 async def stop_manual() -> dict:
-    if not await run_in_threadpool(manual_manager.stop):
+    if not await run_in_threadpool(manual_manager.stop_any):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Tryb manualny nie działa.")
     return manual_manager.get_status()
 

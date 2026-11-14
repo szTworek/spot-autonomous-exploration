@@ -1,16 +1,24 @@
+import { useState } from 'react';
+
 import { Bar } from '../components/ui';
 
 export function Start({
   hostname,
   linkUp,
+  visionAvailable,
   onNext,
   onManual,
 }: {
   hostname: string;
   linkUp: boolean;
+  /** Backend z VISION=on — tylko wtedy pytamy o szukanie przedmiotu w trybie manualnym. */
+  visionAvailable: boolean;
   onNext: () => void;
-  onManual: () => void;
+  /** search = sterowanie z szukaniem przedmiotu (najpierw zdjęcia przedmiotu). */
+  onManual: (search: boolean) => void;
 }) {
+  const [ask, setAsk] = useState(false);
+
   return (
     <div className="screen">
       <Bar title="Spot" />
@@ -33,10 +41,28 @@ export function Start({
         <button type="button" className="btn btn-primary" onClick={onNext}>
           Prześlij zdjęcia i rozpocznij poszukiwania
         </button>
-        <button type="button" className="btn btn-ghost" onClick={onManual}>
+        <button type="button" className="btn btn-ghost" onClick={() => (visionAvailable ? setAsk(true) : onManual(false))}>
           Tryb manualny — steruj Spotem
         </button>
       </footer>
+
+      {ask ? (
+        <div className="scrim" onClick={() => setAsk(false)}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="ask-search" onClick={(e) => e.stopPropagation()}>
+            <h2 id="ask-search">Czy chcesz szukać przedmiotu?</h2>
+            <p className="sheet-text">
+              Sterujesz Spotem sam, a aplikacja na bieżąco liczy prawdopodobieństwo i zaznacza znaleziony przedmiot
+              na mapie. Najpierw prześlesz zdjęcia przedmiotu.
+            </p>
+            <button type="button" className="btn btn-primary" onClick={() => onManual(true)}>
+              Tak — prześlij zdjęcia przedmiotu
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={() => onManual(false)}>
+              Nie — samo sterowanie
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

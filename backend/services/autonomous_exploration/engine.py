@@ -35,6 +35,7 @@ from bosdyn.client.robot_command import RobotCommandClient
 from bosdyn.client.robot_state import RobotStateClient
 
 from services.camera_mapping.capture import MissionCapture, capture_cameras
+from services.manual_control.session import ManualCommand, ManualParams
 from services.camera_mapping.preview import CameraPreview
 from services.camera_mapping.projection import GridSpec
 from services.camera_mapping.search_belief import DetectorModel
@@ -238,6 +239,10 @@ class ExplorationEngine:
         self._camera_preview: Optional[CameraPreview] = None
         self._search_info: Optional[dict] = None  # tryb przeszukiwania do snapshotu (goal_strategy="belief")
         self._capture: Optional[MissionCapture] = None  # zrzut kamer na koniec misji (ekran wyniku)
+        # control="manual": komendy z aplikacji (zegar = time silnika, więc działa też w symulatorze).
+        self._manual: Optional[ManualCommand] = (
+            ManualCommand(ManualParams(), clock=lambda: time.monotonic()) if params.control == "manual" else None
+        )
 
     # --- API stanu (thread-safe) ---
 
@@ -272,6 +277,46 @@ class ExplorationEngine:
     def camera_preview(self) -> Optional[CameraPreview]:
         with self._lock:
             return self._camera_preview
+
+    @property
+    def manual_command(self) -> Optional[ManualCommand]:
+        """Komenda ruchu z aplikacji (tylko control="manual")."""
+        return self._manual
+
+    def _send_manual(self, command_client, moving: bool) -> bool:
+        """Wysyła bieżącą komendę z aplikacji; zwraca, czy robot jedzie (po puszczeniu jedna komenda stop)."""
+        velocity = self._manual.velocity()
+        if ManualCommand.is_moving(velocity):
+            send_velocity_body(command_client, velocity["vx"], velocity["vy"], velocity["rot"])
+            return True
+        if moving:
+            stop_robot(command_client)
+        return False
+
+    def _manual_sender(self, command_client, stop: threading.Event) -> None:
+        """Osobny wątek komend ruchu (~10 Hz), żeby joystick nie czekał na pętlę mapowania (~4 Hz)."""
+        period = 1.0 / self.params.manual_sender_hz
+        moving = False
+        while not stop.is_set():
+            try:
+                moving = self._send_manual(command_client, moving)
+            except Exception:  # noqa: BLE001 - pojedynczy błąd sieci nie kończy sterowania
+                LOGGER.warning("Tryb manualny: nie udało się wysłać komendy ruchu.", exc_info=True)
+            stop.wait(period)
+        try:
+            stop_robot(command_client)
+        except Exception:  # noqa: BLE001
+            LOGGER.warning("Tryb manualny: nie udało się zatrzymać robota.", exc_info=True)
+
+    @staticmethod
+    def _manual_message(search_mode: Optional[SearchModeMachine]) -> Optional[str]:
+        if search_mode is None:
+            return None
+        if search_mode.mode == FOUND:
+            return "Obiekt znaleziony — zaznaczony na mapie."
+        if search_mode.mode == VERIFY:
+            return "Podejrzany obiekt — podjedź i obejrzyj go z kilku stron."
+        return None
 
     @property
     def capture(self) -> Optional[MissionCapture]:
@@ -512,6 +557,10 @@ class ExplorationEngine:
 
         iteration = 0
         map_extent: Optional[list[float]] = None
+        manual = self._manual is not None
+        manual_stop = threading.Event()
+        manual_thread: Optional[threading.Thread] = None
+        manual_moving = False  # manual_sender_hz=0: komendy wysyła pętla
 
         estop_keep_alive = register_estop(
             robot, name=self._estop_name, timeout_sec=self._estop_timeout_sec
@@ -525,6 +574,12 @@ class ExplorationEngine:
                     LOGGER.info("Tryb dry-run: bez power/stand, prędkości nie są wysyłane.")
 
                 self._set_status(STATUS_RUNNING)
+                if manual and not params.dry_run and params.manual_sender_hz > 0:
+                    manual_thread = threading.Thread(
+                        target=self._manual_sender, args=(command_client, manual_stop), name="manual-sender", daemon=True
+                    )
+                    manual_thread.start()
+                    LOGGER.info("Tryb manualny z szukaniem przedmiotu: robot jedzie według komend z aplikacji.")
 
                 while iteration < params.max_iter:
                     if self._stop_event.is_set():
@@ -641,6 +696,25 @@ class ExplorationEngine:
                     walkable = walkable_for_planning(cell_map, inflated)
 
                     mode_update = self._update_search_mode(search_mode, origin_xy) if belief_mode else None
+
+                    if manual:
+                        # Sterowanie z aplikacji: bez planowania; obiekt tylko zaznaczamy (misja trwa dalej).
+                        if mode_update is not None and mode_update.changed:
+                            LOGGER.info("Tryb manualny: %s (P=%.2f).", mode_update.mode, mode_update.probability)
+                            if mode_update.mode == FOUND:
+                                self._take_capture(found=True)
+                        if manual_thread is None and not params.dry_run:
+                            manual_moving = self._send_manual(command_client, manual_moving)
+                        self._publish(
+                            self._build_snapshot(
+                                iteration, STATUS_RUNNING, cell_map, origin_xy, map_extent, body_xy, yaw,
+                                trajectory, None, None, path_inflation_cells,
+                                message=self._manual_message(search_mode),
+                            )
+                        )
+                        time.sleep(params.period)
+                        continue
+
                     if mode_update is not None and mode_update.mode == FOUND:
                         tx, ty = self._search_info["target"]
                         message = f"Obiekt znaleziony: x={tx:.2f} y={ty:.2f} (P={mode_update.probability:.2f})."
@@ -918,6 +992,9 @@ class ExplorationEngine:
                     if self.status == STATUS_RUNNING:
                         self._set_status(STATUS_FINISHED)
         finally:
+            manual_stop.set()
+            if manual_thread is not None:
+                manual_thread.join(timeout=2.0)
             self._take_capture(found=False)  # ostatnia chwila misji (gdy obiektu nie znaleziono)
             self._stop_camera_worker()
             try:

@@ -12,7 +12,25 @@ from typing import Any, Callable, Optional
 from services.autonomous_exploration.manager import manager as exploration_manager
 from services.camera_mapping.preview import CameraPreview
 
-from .session import STATUS_CONNECTING, STATUS_IDLE, STATUS_RUNNING, ManualParams, ManualSession
+from .session import (
+    STATUS_CONNECTING,
+    STATUS_ERROR,
+    STATUS_IDLE,
+    STATUS_RUNNING,
+    STATUS_STOPPED,
+    ManualParams,
+    ManualSession,
+)
+
+# Status silnika eksploracji -> status trybu manualnego (manual z szukaniem działa w silniku).
+_ENGINE_STATUS = {
+    "idle": STATUS_IDLE,
+    "connecting": STATUS_CONNECTING,
+    "running": STATUS_RUNNING,
+    "finished": STATUS_STOPPED,
+    "stopped": STATUS_STOPPED,
+    "error": STATUS_ERROR,
+}
 
 LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +49,7 @@ class ManualControlManager:
         self._session: Optional[Any] = None
         self._thread: Optional[threading.Thread] = None
         self._session_factory: Optional[Callable[[ManualParams], Any]] = None
+        self._search_active = False  # ostatnie sterowanie to manual z szukaniem (silnik eksploracji)
 
     def use_session_factory(self, factory: Callable[[ManualParams], Any]) -> None:
         """Podmienia sesję na inną o tym samym interfejsie (mock z backend/mock — bez robota)."""
@@ -39,6 +58,31 @@ class ManualControlManager:
     def is_running(self) -> bool:
         with self._lock:
             return self._thread is not None and self._thread.is_alive()
+
+    def _search_engine(self) -> Optional[Any]:
+        """Silnik eksploracji w trybie control="manual" (manual z szukaniem przedmiotu), jeśli to on
+        jest ostatnią sesją sterowania; None, gdy działa / działała zwykła sesja manualna."""
+        with self._lock:
+            if not self._search_active:
+                return None
+        engine = exploration_manager.get_engine()
+        if engine is None or getattr(engine, "manual_command", None) is None:
+            return None
+        return engine
+
+    def mark_search_started(self) -> None:
+        """Wołane po starcie silnika z control="manual" — od teraz komendy i status idą do niego."""
+        with self._lock:
+            self._search_active = True
+
+    def stop_any(self) -> bool:
+        """Kończy sterowanie: zwykłą sesję albo manual z szukaniem (silnik eksploracji)."""
+        if self.stop():
+            return True
+        engine = self._search_engine()
+        if engine is not None and exploration_manager.is_running():
+            return exploration_manager.stop()
+        return False
 
     def start(
         self,
@@ -62,6 +106,7 @@ class ManualControlManager:
             else:
                 session = ManualSession(params, hostname, username, password, estop_name, estop_timeout_sec)
             thread = threading.Thread(target=session.run, name="manual-control", daemon=True)
+            self._search_active = False
             self._session = session
             self._thread = thread
             thread.start()
@@ -84,17 +129,36 @@ class ManualControlManager:
         """Ustawia komendę (znormalizowaną do [-1, 1]); False, gdy robot nie jest gotowy."""
         with self._lock:
             session = self._session
-        if session is None or session.status != STATUS_RUNNING:
+            own_alive = self._thread is not None and self._thread.is_alive()
+        if own_alive and session is not None:
+            if session.status != STATUS_RUNNING:
+                return False
+            session.set_velocity(vx, vy, rot)
+            return True
+        engine = self._search_engine()
+        if engine is None or engine.status != "running":
             return False
-        session.set_velocity(vx, vy, rot)
+        engine.manual_command.set(vx, vy, rot)
         return True
 
     def get_status(self) -> dict:
+        engine = self._search_engine()
+        if engine is not None:
+            status = _ENGINE_STATUS.get(engine.status, STATUS_IDLE)
+            limits = engine.manual_command.params
+            return {
+                "status": status,
+                "running": exploration_manager.is_running() and status in (STATUS_CONNECTING, STATUS_RUNNING),
+                "error": engine.error,
+                "velocity": engine.manual_command.velocity() if status == STATUS_RUNNING else None,
+                "limits": {"vx": limits.max_vx, "vy": limits.max_vy, "rot": limits.max_rot},
+                "search": True,
+            }
         with self._lock:
             session = self._session
             alive = self._thread is not None and self._thread.is_alive()
         if session is None:
-            return {"status": STATUS_IDLE, "running": False, "error": None, "velocity": None, "limits": None}
+            return {"status": STATUS_IDLE, "running": False, "error": None, "velocity": None, "limits": None, "search": False}
         p = session.params
         return {
             "status": session.status,
@@ -102,6 +166,7 @@ class ManualControlManager:
             "error": session.error,
             "velocity": session.get_velocity() if session.status == STATUS_RUNNING else None,
             "limits": {"vx": p.max_vx, "vy": p.max_vy, "rot": p.max_rot},
+            "search": False,
         }
 
     def get_camera_preview(self) -> Optional[CameraPreview]:

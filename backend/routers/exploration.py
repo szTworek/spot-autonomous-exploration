@@ -99,14 +99,26 @@ async def mission_capture() -> dict:
     widzi, ma zaznaczony obiekt (object_camera). available=false, gdy zrzutu nie ma."""
     capture = manager.get_capture()
     if capture is None:
-        return {"available": False, "found": False, "taken_at": None, "object_camera": None, "target": None, "cameras": []}
+        return {
+            "available": False,
+            "found": False,
+            "taken_at": None,
+            "object_camera": None,
+            "target": None,
+            "cameras": [],
+            "probability_cameras": [],
+        }
     return capture.to_dict()
 
 
 @router.get("/capture/{source}.jpg")
-async def mission_capture_image(source: str) -> Response:
+async def mission_capture_image(source: str, layer: str = Query("photo", pattern="^(photo|probability)$")) -> Response:
+    """layer=photo: zdjęcie; layer=probability: to samo ujęcie z mapą cieplną P(obiekt) (VISION=on)."""
     capture = manager.get_capture()
-    jpeg = capture.frames.get(source) if capture is not None else None
+    frames = None
+    if capture is not None:
+        frames = capture.probability_frames if layer == "probability" else capture.frames
+    jpeg = frames.get(source) if frames is not None else None
     if jpeg is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Brak zrzutu kamery '{source}'.")
     return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})

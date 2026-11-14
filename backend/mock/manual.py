@@ -10,6 +10,7 @@ from services.manual_control.session import (
     STATUS_CONNECTING,
     STATUS_RUNNING,
     STATUS_STOPPED,
+    ManualCommand,
     ManualParams,
     ManualSessionBase,
 )
@@ -32,7 +33,7 @@ class MockManualSession(ManualSessionBase):
         last_logged = 0.0
         while not self._stop_event.wait(1.0 / self.params.rate_hz):
             vel = self.get_velocity()
-            if any(abs(v) > 1e-3 for v in vel.values()) and time.monotonic() - last_logged > 1.0:
+            if ManualCommand.is_moving(vel) and time.monotonic() - last_logged > 1.0:
                 LOGGER.info("Mock manual: vx=%.2f vy=%.2f rot=%.2f", vel["vx"], vel["vy"], vel["rot"])
                 last_logged = time.monotonic()
         self._set_status(STATUS_STOPPED)

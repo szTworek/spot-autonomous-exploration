@@ -7,7 +7,9 @@
  * - zrzut kamer na koniec misji: przy znalezieniu zdjęcie przedmiotu = public/mock/demo/found.jpg (mapa
  *   cieplna modelu Alberta), jeśli jest; pozostałe kamery = placeholdery,
  * - połączenie, budowa modelu: tylko opóźnienia, jak w prawdziwym backendzie,
- * - tryb manualny: udawane wstawanie, komendy tylko odbijane w stanie (kamery = placeholdery).
+ * - tryb manualny: udawane wstawanie, komendy odbijane w stanie (kamery = placeholdery); z szukaniem
+ *   przedmiotu robot jeździ po mapie z nagrania misji (ściany blokują), mapa odkrywa się wokół niego,
+ *   a przedmiot (cel z nagrania) wykrywa się po obejrzeniu go przednimi kamerami z bliska z 2 miejsc.
  * Tempo odtwarzania można zmienić parametrem ?speed=2 w adresie.
  */
 
@@ -73,6 +75,10 @@ const CONNECTING_MS = 3500; // połączenie, włączenie silników i wstawanie S
 const MANUAL_CONNECTING_MS = 1500;
 const MANUAL_DEADMAN_MS = 500; // jak deadman_s w backendzie
 const MANUAL_LIMITS: Velocity = { vx: 0.5, vy: 0.4, rot: 0.8 };
+const SIM_DT = 0.1; // krok symulacji trybu manualnego z szukaniem [s]
+const SIM_REVEAL_M = 3.0; // zasięg „mapowania” wokół robota
+const SIM_SEE_M = 2.6; // z tej odległości przednie kamery „widzą” przedmiot
+const SIM_FOUND_S = 2.5; // tyle sekund patrzenia (z >= 2 miejsc) do FOUND
 
 function speed(): number {
   const value = Number(new URLSearchParams(location.search).get('speed'));
@@ -94,6 +100,7 @@ export class MockApi implements Api {
   private manualListeners = new Set<(event: ManualEvent) => void>();
   private manualTimer: ReturnType<typeof setTimeout> | null = null;
   private manualCommand: { velocity: Velocity; at: number } | null = null;
+  private manualSim: ManualSim | null = null;
 
   async getConnection(): Promise<ConnectionInfo> {
     return { ...this.connection };
@@ -168,19 +175,22 @@ export class MockApi implements Api {
     await wait(3500);
   }
 
-  async startManual(): Promise<void> {
+  async startManual({ search }: { search: boolean }): Promise<void> {
     if (this.status.running) throw new Error('Trwa misja poszukiwania — zatrzymaj ją przed trybem manualnym.');
     if (this.manual.running) throw new Error('Tryb manualny już działa.');
+    const session = search ? await this.loadSession() : null;
     await wait(200);
-    this.setManual({ ...idleManual(), status: 'connecting', running: true, limits: MANUAL_LIMITS });
+    this.setManual({ ...idleManual(), status: 'connecting', running: true, limits: MANUAL_LIMITS, search });
     this.manualTimer = setTimeout(() => {
       this.setManual({ ...this.manual, status: 'running', velocity: { vx: 0, vy: 0, rot: 0 } });
+      if (session) this.startManualSim(session);
     }, MANUAL_CONNECTING_MS);
   }
 
   async stopManual(): Promise<void> {
     if (!this.manual.running) throw new Error('Tryb manualny nie działa.');
     if (this.manualTimer) clearTimeout(this.manualTimer);
+    this.stopManualSim();
     await wait(400);
     this.manualCommand = null;
     this.setManual({ ...this.manual, status: 'stopped', running: false, velocity: null });
@@ -195,8 +205,7 @@ export class MockApi implements Api {
     // Stan z „robota” co 200 ms, jak w backendzie: komenda starsza niż deadman wraca do zera.
     const ticker = setInterval(() => {
       if (this.manual.status !== 'running') return;
-      const cmd = this.manualCommand;
-      const live = cmd && Date.now() - cmd.at <= MANUAL_DEADMAN_MS ? cmd.velocity : { vx: 0, vy: 0, rot: 0 };
+      const live = this.liveCommand();
       listener({
         type: 'status',
         state: {
@@ -222,6 +231,161 @@ export class MockApi implements Api {
     };
   }
 
+  /** Komenda z aplikacji po deadmanie, znormalizowana [-1, 1]. */
+  private liveCommand(): Velocity {
+    const cmd = this.manualCommand;
+    return cmd && Date.now() - cmd.at <= MANUAL_DEADMAN_MS ? cmd.velocity : { vx: 0, vy: 0, rot: 0 };
+  }
+
+  /** Tryb manualny z szukaniem: robot jeździ po mapie z nagrania, klatki idą strumieniem misji. */
+  private startManualSim(session: Session) {
+    const full = new Uint8Array(session.rows * session.cols);
+    let target: Point | null = null;
+    for (const frame of session.frames) {
+      applyDiff(full, frame);
+      if (frame.search?.target) target = frame.search.target;
+    }
+    const start = session.frames[0].robot;
+    const sim: ManualSim = {
+      session,
+      full,
+      cells: new Uint8Array(full.length),
+      target,
+      x: start.x,
+      y: start.y,
+      yaw: start.yaw,
+      trajectory: [[start.x, start.y]],
+      seen: 0,
+      views: [],
+      mode: 'EXPLORE',
+      iteration: 0,
+      timer: setInterval(() => this.stepManualSim(), SIM_DT * 1000),
+    };
+    this.manualSim = sim;
+    this.revealAround(sim);
+  }
+
+  private stopManualSim() {
+    if (this.manualSim) clearInterval(this.manualSim.timer);
+    this.manualSim = null;
+  }
+
+  private stepManualSim() {
+    const sim = this.manualSim;
+    if (!sim) return;
+    const { session } = sim;
+    const cmd = this.liveCommand();
+    const vx = cmd.vx * MANUAL_LIMITS.vx;
+    const vy = cmd.vy * MANUAL_LIMITS.vy;
+    const c = Math.cos(sim.yaw);
+    const s = Math.sin(sim.yaw);
+    const dx = (c * vx - s * vy) * SIM_DT;
+    const dy = (s * vx + c * vy) * SIM_DT;
+    const free = (x: number, y: number) => {
+      // korpus ~0,25 m: osiem punktów na okręgu + środek
+      for (let k = 0; k <= 8; k += 1) {
+        const r = k === 8 ? 0 : 0.25;
+        const a = (k * Math.PI) / 4;
+        if (this.cellAt(sim.full, session, x + r * Math.cos(a), y + r * Math.sin(a)) === 2) return false;
+      }
+      return true;
+    };
+    // ściana blokuje; wzdłuż niej robot sunie (jak omijanie przeszkód Spota)
+    if (free(sim.x + dx, sim.y + dy)) {
+      sim.x += dx;
+      sim.y += dy;
+    } else if (free(sim.x + dx, sim.y)) {
+      sim.x += dx;
+    } else if (free(sim.x, sim.y + dy)) {
+      sim.y += dy;
+    }
+    sim.yaw = Math.atan2(Math.sin(sim.yaw + cmd.rot * MANUAL_LIMITS.rot * SIM_DT), Math.cos(sim.yaw + cmd.rot * MANUAL_LIMITS.rot * SIM_DT));
+    const last = sim.trajectory[sim.trajectory.length - 1];
+    if (Math.hypot(sim.x - last[0], sim.y - last[1]) > 0.05) sim.trajectory.push([sim.x, sim.y]);
+    this.revealAround(sim);
+
+    // „detektor”: przedmiot w polu widzenia przednich kamer, blisko i bez ściany po drodze
+    if (sim.target && sim.mode !== 'FOUND') {
+      const [tx, ty] = sim.target;
+      const dist = Math.hypot(tx - sim.x, ty - sim.y);
+      const bearing = Math.atan2(ty - sim.y, tx - sim.x) - sim.yaw;
+      const err = Math.abs(Math.atan2(Math.sin(bearing), Math.cos(bearing)));
+      if (dist < SIM_SEE_M && err < 0.9 && this.lineOfSight(sim, tx, ty)) {
+        sim.seen += SIM_DT;
+        if (!sim.views.some(([x, y]) => Math.hypot(x - sim.x, y - sim.y) < 0.5)) sim.views.push([sim.x, sim.y]);
+        sim.mode = sim.seen >= SIM_FOUND_S && sim.views.length >= 2 ? 'FOUND' : 'VERIFY';
+      }
+    }
+
+    sim.iteration += 1;
+    if (sim.iteration % 2 !== 0) return; // klatka co 0,2 s, jak strumień backendu
+    const probability = sim.mode === 'FOUND' ? 0.95 : sim.mode === 'VERIFY' ? Math.min(0.9, 0.5 + sim.seen / 6) : 0;
+    const search: SearchInfo = { mode: sim.mode, target: sim.mode === 'EXPLORE' ? null : sim.target, probability };
+    this.emit({
+      type: 'snapshot',
+      snapshot: {
+        iteration: sim.iteration,
+        status: 'running',
+        resolution: session.resolution,
+        halfExtent: session.half_extent,
+        originXY: session.origin_xy,
+        rows: session.rows,
+        cols: session.cols,
+        cells: sim.cells.slice(),
+        robot: { x: sim.x, y: sim.y, yaw: sim.yaw },
+        trajectory: decimate(sim.trajectory.slice()),
+        path: [],
+        goal: null,
+        message:
+          sim.mode === 'FOUND'
+            ? 'Obiekt znaleziony — zaznaczony na mapie.'
+            : sim.mode === 'VERIFY'
+              ? 'Podejrzany obiekt — podjedź i obejrzyj go z kilku stron.'
+              : null,
+        search,
+      },
+    });
+  }
+
+  private cellIndex(session: Session, x: number, y: number): number {
+    const res = session.resolution;
+    const col = Math.floor((x - (session.origin_xy[0] - session.half_extent)) / res);
+    const row = Math.floor((y - (session.origin_xy[1] - session.half_extent)) / res);
+    return row >= 0 && row < session.rows && col >= 0 && col < session.cols ? row * session.cols + col : -1;
+  }
+
+  private cellAt(cells: Uint8Array, session: Session, x: number, y: number): number {
+    const i = this.cellIndex(session, x, y);
+    return i < 0 ? 2 : cells[i];
+  }
+
+  private lineOfSight(sim: ManualSim, x: number, y: number): boolean {
+    const dist = Math.hypot(x - sim.x, y - sim.y);
+    const steps = Math.ceil(dist / (sim.session.resolution / 2));
+    for (let k = 1; k < steps - 2; k += 1) {
+      const t = k / steps;
+      if (this.cellAt(sim.full, sim.session, sim.x + (x - sim.x) * t, sim.y + (y - sim.y) * t) === 2) return false;
+    }
+    return true;
+  }
+
+  /** Odkrywa komórki w zasięgu „czujników” (z linią widzenia, żeby nie widzieć przez ściany). */
+  private revealAround(sim: ManualSim) {
+    const { session } = sim;
+    const res = session.resolution;
+    const r = Math.ceil(SIM_REVEAL_M / res);
+    for (let i = -r; i <= r; i += 1) {
+      for (let j = -r; j <= r; j += 1) {
+        if (i * i + j * j > r * r) continue;
+        const x = sim.x + j * res;
+        const y = sim.y + i * res;
+        const idx = this.cellIndex(session, x, y);
+        if (idx < 0 || sim.cells[idx] !== 0 || sim.full[idx] === 0) continue;
+        if (this.lineOfSight(sim, x, y)) sim.cells[idx] = sim.full[idx];
+      }
+    }
+  }
+
   private setManual(state: ManualState) {
     this.manual = state;
     this.manualListeners.forEach((listener) => listener({ type: 'status', state }));
@@ -231,14 +395,25 @@ export class MockApi implements Api {
     return null;
   }
 
+  cameraProbabilityUrl(): null {
+    return null;
+  }
+
+  probabilityMapUrl(): null {
+    return null;
+  }
+
   async missionCapture(): Promise<MissionCapture> {
     const found = this.status.search?.mode === 'FOUND';
     const demo = found ? await this.loadDemo() : null;
+    // found.jpg z Colaba to zdjęcie z mapą cieplną P(obiekt) — pasuje do obu widoków.
     const photo = demo?.found ? DEMO_BASE + demo.found : null;
+    const none = { frontleft: null, frontright: null, left: null, right: null, back: null };
     return {
       found,
       objectCamera: found ? 'frontleft' : null,
-      images: { frontleft: photo, frontright: null, left: null, right: null, back: null },
+      images: { ...none, frontleft: photo },
+      probabilityImages: { ...none, frontleft: photo },
       upright: true,
     };
   }
@@ -301,7 +476,7 @@ export class MockApi implements Api {
             search: frame.search,
           };
           this.emit({ type: 'snapshot', snapshot: last });
-          this.status = { ...this.status, iteration: frame.iteration, search: frame.search, message: frame.message };
+          this.status = { ...this.status, iteration: frame.iteration, search: last.search, message: frame.message };
           if (index === session.frames.length - 1) {
             this.setStatus({
               ...this.status,
@@ -357,11 +532,36 @@ export class MockApi implements Api {
 }
 
 function idleManual(): ManualState {
-  return { status: 'idle', running: false, error: null, velocity: null, limits: null };
+  return { status: 'idle', running: false, error: null, velocity: null, limits: null, search: false };
 }
 
+type ManualSim = {
+  session: Session;
+  full: Uint8Array; // pełna mapa z końca nagrania (świat)
+  cells: Uint8Array; // to, co robot już „zmapował”
+  target: Point | null;
+  x: number;
+  y: number;
+  yaw: number;
+  trajectory: Point[];
+  seen: number; // ile sekund przedmiot był w kadrze
+  views: Point[]; // różne miejsca, z których go widziano
+  mode: SearchInfo['mode'];
+  iteration: number;
+  timer: ReturnType<typeof setInterval>;
+};
+
 function idleStatus(): StatusInfo {
-  return { status: 'idle', running: false, iteration: 0, error: null, message: null, search: null, blindCameras: [] };
+  return {
+    status: 'idle',
+    running: false,
+    iteration: 0,
+    error: null,
+    message: null,
+    search: null,
+    blindCameras: [],
+    visionAvailable: true,
+  };
 }
 
 /** grid_diff = zlib(indeksy uint32 LE + wartości uint8) zmienionych komórek. */

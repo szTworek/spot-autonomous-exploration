@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 from bosdyn.client.image import ImageClient
 from bosdyn.client.lease import LeaseClient, LeaseKeepAlive
@@ -53,10 +53,44 @@ class ManualParams(BaseModel):
     camera_preview_hz: float = Field(default=5.0, ge=0.0, description="Podgląd kamer [kl./s]; 0 = wyłączony.")
     stand_timeout: float = Field(default=10.0, gt=0.0, description="Limit czasu na wstanie [s].")
     blind_cameras: list[str] = Field(default_factory=list, description="Kamery, których nie odpytujemy.")
+    search: bool = Field(
+        default=False,
+        description="Szukanie przedmiotu podczas sterowania (VISION=on): sesja działa w silniku eksploracji "
+        "(mapa, P(obiekt), wykrycie obiektu), a robot jedzie według komend z aplikacji.",
+    )
 
 
 def _clamp(value: float) -> float:
     return max(-1.0, min(1.0, float(value)))
+
+
+class ManualCommand:
+    """Ostatnia komenda ruchu z aplikacji: osie w [-1, 1], deadman i skalowanie do limitów ManualParams.
+    Używa jej sesja manualna i silnik eksploracji w trybie control="manual"."""
+
+    def __init__(self, params: ManualParams, clock: Callable[[], float] = time.monotonic) -> None:
+        self.params = params
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._command = (0.0, 0.0, 0.0)
+        self._at = float("-inf")
+
+    def set(self, vx: float, vy: float, rot: float) -> None:
+        with self._lock:
+            self._command = (_clamp(vx), _clamp(vy), _clamp(rot))
+            self._at = self._clock()
+
+    def velocity(self) -> dict:
+        """Prędkość dla robota teraz [m/s, rad/s]; zero, gdy komenda jest starsza niż deadman_s."""
+        with self._lock:
+            fresh = self._clock() - self._at <= self.params.deadman_s
+            vx, vy, rot = self._command if fresh else (0.0, 0.0, 0.0)
+        p = self.params
+        return {"vx": vx * p.max_vx, "vy": vy * p.max_vy, "rot": rot * p.max_rot}
+
+    @staticmethod
+    def is_moving(velocity: dict) -> bool:
+        return any(abs(v) > 1e-3 for v in velocity.values())
 
 
 class ManualSessionBase:
@@ -68,8 +102,7 @@ class ManualSessionBase:
         self._stop_event = threading.Event()
         self._status = STATUS_IDLE
         self._error: Optional[str] = None
-        self._command = (0.0, 0.0, 0.0)  # znormalizowane vx, vy, rot
-        self._command_at = 0.0  # time.monotonic() ostatniej komendy
+        self._command = ManualCommand(params)
         self._camera_preview: Optional[CameraPreview] = None
 
     # --- API dla managera / routera ---
@@ -77,9 +110,7 @@ class ManualSessionBase:
         self._stop_event.set()
 
     def set_velocity(self, vx: float, vy: float, rot: float) -> None:
-        with self._lock:
-            self._command = (_clamp(vx), _clamp(vy), _clamp(rot))
-            self._command_at = time.monotonic()
+        self._command.set(vx, vy, rot)
 
     @property
     def status(self) -> str:
@@ -98,21 +129,13 @@ class ManualSessionBase:
 
     def get_velocity(self) -> dict:
         """Komenda, którą robot faktycznie dostaje teraz (po deadmanie i skalowaniu) [m/s, rad/s]."""
-        vx, vy, rot = self._active_command()
-        p = self.params
-        return {"vx": vx * p.max_vx, "vy": vy * p.max_vy, "rot": rot * p.max_rot}
+        return self._command.velocity()
 
     # --- dla podklas ---
     def _set_status(self, status: str, error: Optional[str] = None) -> None:
         with self._lock:
             self._status = status
             self._error = error
-
-    def _active_command(self) -> tuple[float, float, float]:
-        with self._lock:
-            if time.monotonic() - self._command_at > self.params.deadman_s:
-                return (0.0, 0.0, 0.0)
-            return self._command
 
     def run(self) -> None:
         try:
@@ -176,7 +199,7 @@ class ManualSession(ManualSessionBase):
                 while not self._stop_event.is_set():
                     started = time.perf_counter()
                     vel = self.get_velocity()
-                    if any(abs(v) > 1e-3 for v in vel.values()):
+                    if ManualCommand.is_moving(vel):
                         send_velocity_body(command_client, vel["vx"], vel["vy"], vel["rot"])
                         moving = True
                     elif moving:

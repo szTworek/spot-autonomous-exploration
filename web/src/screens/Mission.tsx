@@ -3,8 +3,9 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import type { CameraSource, Snapshot, StatusInfo } from '../api/types';
 import { CameraDialog } from '../components/CameraFeed';
+import { LiveImage, useMedia } from '../components/LiveImage';
 import { MapCanvas } from '../components/MapCanvas';
-import { CAMERAS, CameraTiles, Placeholder } from '../components/ui';
+import { CAMERAS, CameraTiles } from '../components/ui';
 import { formatDuration, formatMeters, polylineLength } from '../lib/grid';
 
 type Props = {
@@ -12,7 +13,11 @@ type Props = {
   snapshot: Snapshot | null;
   startedAt: number | null;
   linkUp: boolean;
+  /** Backend liczy P(obiekt) (VISION=on): widać mapę P(obiekt) i nakładki na zdjęciach. */
+  vision: boolean;
 };
+
+const PROB_LABEL = 'P(obiekt) — czekam na dane z kamer';
 
 function phase(status: StatusInfo, snapshot: Snapshot | null): { label: string; tone: string } {
   if (status.status === 'connecting' || (status.status === 'running' && !snapshot)) {
@@ -23,9 +28,10 @@ function phase(status: StatusInfo, snapshot: Snapshot | null): { label: string; 
   return { label: 'Eksploracja', tone: 'explore' };
 }
 
-export function Mission({ status, snapshot, startedAt, linkUp }: Props) {
+export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) {
   const [tab, setTab] = useState<'map' | 'prob'>('map');
   const [zoomed, setZoomed] = useState<CameraSource | null>(null);
+  const desktop = useMedia('(min-width: 900px)');
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -85,20 +91,22 @@ export function Mission({ status, snapshot, startedAt, linkUp }: Props) {
 
       <div className="mission-main">
         <div className="mission-map">
-          <div className="seg">
-            <button type="button" className={tab === 'map' ? 'on' : ''} onClick={() => setTab('map')}>
-              Mapa
-            </button>
-            <button type="button" className={tab === 'prob' ? 'on' : ''} onClick={() => setTab('prob')}>
-              Prawdopodobieństwo
-            </button>
-          </div>
-          {tab === 'map' ? (
+          {vision ? (
+            <div className="seg">
+              <button type="button" className={tab === 'map' ? 'on' : ''} onClick={() => setTab('map')}>
+                Mapa
+              </button>
+              <button type="button" className={tab === 'prob' ? 'on' : ''} onClick={() => setTab('prob')}>
+                Prawdopodobieństwo
+              </button>
+            </div>
+          ) : null}
+          {!vision || tab === 'map' ? (
             <div className="map">
               <MapCanvas snapshot={snapshot} variant="live" />
             </div>
           ) : (
-            <Placeholder label="P(obiekt)" className="map" />
+            <LiveImage url={api.probabilityMapUrl()} label={PROB_LABEL} className="map map-img" alt="Mapa P(obiekt)" />
           )}
         </div>
 
@@ -107,10 +115,21 @@ export function Mission({ status, snapshot, startedAt, linkUp }: Props) {
             <span className="label">Kamery</span>
             <CameraTiles active={status.running} blind={status.blindCameras} onSelect={setZoomed} />
           </section>
-          <section className="section desktop-only">
-            <span className="label">Prawdopodobieństwo</span>
-            <Placeholder label="P(obiekt)" className="prob" />
-          </section>
+          {vision && desktop ? (
+            // Panel boczny pokazuje drugi z widoków, żeby mapa i P(obiekt) były widoczne naraz.
+            <section className="section">
+              <span className="label">{tab === 'map' ? 'Prawdopodobieństwo' : 'Mapa'}</span>
+              <button type="button" className="side-view" onClick={() => setTab(tab === 'map' ? 'prob' : 'map')} aria-label="Zamień widoki">
+                {tab === 'map' ? (
+                  <LiveImage url={api.probabilityMapUrl()} label={PROB_LABEL} className="prob map-img" alt="Mapa P(obiekt)" />
+                ) : (
+                  <div className="map prob">
+                    <MapCanvas snapshot={snapshot} variant="live" />
+                  </div>
+                )}
+              </button>
+            </section>
+          ) : null}
           <span className="spacer" />
           {error ? <p className="error">{error}</p> : null}
           <button type="button" className="btn btn-stop" disabled={stopping} onClick={stop}>
@@ -125,6 +144,7 @@ export function Mission({ status, snapshot, startedAt, linkUp }: Props) {
           label={CAMERAS.find((c) => c.source === zoomed)!.label}
           active={status.running}
           blind={status.blindCameras.includes(zoomed)}
+          probabilityUrl={vision ? api.cameraProbabilityUrl(zoomed) : undefined}
           onClose={() => setZoomed(null)}
         />
       ) : null}

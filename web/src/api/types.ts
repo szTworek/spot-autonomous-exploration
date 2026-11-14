@@ -40,6 +40,8 @@ export type StatusInfo = {
   message: string | null;
   search: SearchInfo | null;
   blindCameras: string[];
+  /** Backend ma wykrywanie obiektu (VISION=on) — w misji i na wyniku widać prawdopodobieństwo. */
+  visionAvailable: boolean;
 };
 
 export type StreamEvent =
@@ -79,6 +81,8 @@ export type MissionCapture = {
   objectCamera: CameraSource | null;
   /** URL zdjęcia każdej kamery; null = brak zrzutu tej kamery (placeholder). */
   images: Record<CameraSource, string | null>;
+  /** To samo ujęcie z mapą cieplną P(obiekt) (tylko misja z wykrywaniem); null = brak. */
+  probabilityImages: Record<CameraSource, string | null>;
   /** Zdjęcia już w pionie (mock) — bez obracania jak obraz z kamer Spota. */
   upright: boolean;
 };
@@ -98,6 +102,8 @@ export type ManualState = {
   velocity: Velocity | null;
   /** Limity prędkości backendu [m/s, rad/s]. */
   limits: Velocity | null;
+  /** Sterowanie z szukaniem przedmiotu: mapa, P(obiekt) i wykrycie idą strumieniem misji (subscribe). */
+  search: boolean;
 };
 
 export type ManualEvent = { type: 'link'; connected: boolean } | { type: 'status'; state: ManualState };
@@ -128,13 +134,18 @@ export interface Api {
   stopMission(): Promise<void>;
   subscribe(listener: (event: StreamEvent) => void): () => void;
 
-  /** Tryb manualny: łączy się ze Spotem, włącza silniki i robot wstaje (status connecting -> running). */
-  startManual(): Promise<void>;
+  /** Tryb manualny: łączy się ze Spotem, włącza silniki i robot wstaje (status connecting -> running).
+   *  search: z szukaniem przedmiotu (model ze zdjęć musi być zbudowany, backend z VISION=on). */
+  startManual(options: { search: boolean }): Promise<void>;
   stopManual(): Promise<void>;
   openManual(listener: (event: ManualEvent) => void): ManualLink;
 
   /** Podgląd kamery na żywo (MJPEG) albo null, gdy go nie ma (mock). */
   cameraUrl(source: CameraSource): string | null;
+  /** Ostatnie zdjęcie kamery z mapą cieplną P(obiekt) (odświeżać co ~1 s) albo null (mock). */
+  cameraProbabilityUrl(source: CameraSource): string | null;
+  /** Mapa P(obiekt) komórek (PNG z backendu, odświeżać) albo null (mock). */
+  probabilityMapUrl(): string | null;
 
   /** Zrzut wszystkich kamer z końca misji (przy znalezieniu: zdjęcie przedmiotu + pozostałe kamery). */
   missionCapture(): Promise<MissionCapture>;
