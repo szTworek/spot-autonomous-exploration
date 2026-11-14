@@ -3,13 +3,14 @@ import { useEffect, useRef, useState } from 'react';
 import { api, IS_MOCK } from './api';
 import type { ReferenceImage, Snapshot, StatusInfo } from './api/types';
 import { Connect } from './screens/Connect';
+import { Manual } from './screens/Manual';
 import { MaskEditor } from './screens/MaskEditor';
 import { Mission } from './screens/Mission';
 import { Photos } from './screens/Photos';
 import { Result, type Outcome } from './screens/Result';
 import { Start } from './screens/Start';
 
-type Screen = 'connect' | 'start' | 'photos' | 'editor' | 'mission' | 'result';
+type Screen = 'connect' | 'start' | 'photos' | 'editor' | 'mission' | 'result' | 'manual';
 
 const IDLE: StatusInfo = { status: 'idle', running: false, iteration: 0, error: null, message: null, search: null, blindCameras: [] };
 
@@ -88,7 +89,17 @@ export default function App() {
       );
       break;
     case 'start':
-      content = <Start hostname={hostname} linkUp={linkUp} onNext={() => setScreen('photos')} />;
+      content = (
+        <Start
+          hostname={hostname}
+          linkUp={linkUp}
+          onNext={() => setScreen('photos')}
+          onManual={() => setScreen('manual')}
+        />
+      );
+      break;
+    case 'manual':
+      content = <Manual onExit={() => setScreen('start')} />;
       break;
     case 'photos':
       content = (

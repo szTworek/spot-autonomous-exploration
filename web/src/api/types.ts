@@ -72,6 +72,31 @@ export type MaskPoint = [number, number, 0 | 1];
 
 export type CameraSource = 'frontleft' | 'frontright' | 'left' | 'right' | 'back';
 
+/** Tryb manualny (sterowanie z joysticka / WASD). */
+export type ManualStatus = 'idle' | 'connecting' | 'running' | 'stopped' | 'error';
+
+/** Komenda ruchu, każda oś w [-1, 1]: vx = przód, vy = w lewo, rot = obrót w lewo.
+ *  Backend mnoży ją przez swoje limity prędkości. */
+export type Velocity = { vx: number; vy: number; rot: number };
+
+export type ManualState = {
+  status: ManualStatus;
+  running: boolean;
+  error: string | null;
+  /** Prędkość, którą robot dostaje teraz [m/s, rad/s] (null, gdy nie stoi gotowy). */
+  velocity: Velocity | null;
+  /** Limity prędkości backendu [m/s, rad/s]. */
+  limits: Velocity | null;
+};
+
+export type ManualEvent = { type: 'link'; connected: boolean } | { type: 'status'; state: ManualState };
+
+/** Kanał trybu manualnego: stan z backendu i komendy ruchu do robota. */
+export interface ManualLink {
+  send(velocity: Velocity): void;
+  close(): void;
+}
+
 export interface Api {
   readonly mode: 'mock' | 'prod';
 
@@ -91,6 +116,11 @@ export interface Api {
   startMission(): Promise<void>;
   stopMission(): Promise<void>;
   subscribe(listener: (event: StreamEvent) => void): () => void;
+
+  /** Tryb manualny: łączy się ze Spotem, włącza silniki i robot wstaje (status connecting -> running). */
+  startManual(): Promise<void>;
+  stopManual(): Promise<void>;
+  openManual(listener: (event: ManualEvent) => void): ManualLink;
 
   /** Podgląd kamery na żywo (MJPEG) albo null, gdy go nie ma (mock). */
   cameraUrl(source: CameraSource): string | null;

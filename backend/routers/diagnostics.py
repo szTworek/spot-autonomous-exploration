@@ -7,6 +7,7 @@ from starlette.concurrency import run_in_threadpool
 
 from config import get_settings
 from services.autonomous_exploration.manager import manager
+from services.manual_control.manager import manual_manager
 from services.hello_spot import HelloSpotAlreadyRunningError, run_hello_spot
 
 router = APIRouter(prefix="/diagnostics", tags=["diagnostics"])
@@ -20,10 +21,10 @@ async def ping() -> dict:
 
 @router.post("/hello-spot")
 async def hello_spot() -> dict:
-    if manager.is_running():
+    if manager.is_running() or manual_manager.is_running():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Nie można uruchomić Hello Spot podczas aktywnej eksploracji.",
+            detail="Nie można uruchomić Hello Spot podczas eksploracji ani trybu manualnego.",
         )
 
     settings = get_settings()

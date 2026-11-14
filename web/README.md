@@ -32,10 +32,23 @@ W mocku tempo misji można przyspieszyć parametrem adresu, np. `http://localhos
 | Zdjęcia, maski, edytor | `/object-model/*` (SAM, DINOv2; wymaga `requirements-vision.txt`) | zdjęcia demo: prawdziwe maski SAM z Colaba; inne: prosta segmentacja po kolorze |
 | Mapa, trasa, cel, Weryfikacja, wynik | `/exploration/stream` | nagranie prawdziwego `ExplorationEngine` na symulowanym Spocie |
 | Kamery | podgląd na żywo (MJPEG) | placeholdery |
+| Tryb manualny (joystick / WASD) | `POST /manual/start`, komendy przez `WS /manual/control` | udawane wstawanie, prędkość tylko w telemetrii, kamery = placeholdery |
 | Zdjęcie przedmiotu | placeholder | `public/mock/demo/found.jpg` — mapa cieplna modelu Alberta z Colaba |
 | Prawdopodobieństwo | placeholder | placeholder |
 
 Mapa jest rysowana tym samym kodem w obu trybach, z tych samych pól strumienia.
+
+## Tryb manualny
+
+Na ekranie startowym przycisk **Tryb manualny**. Robot wstaje, a aplikacja pokazuje wszystkie kamery —
+kliknięcie miniatury przenosi ją na duży ekran.
+
+- telefon: kółko (joystick) — góra/dół = przód/tył, lewo/prawo = obrót,
+- komputer: `W`/`S` przód/tył, `A`/`D` obrót, `Q`/`E` krok w bok (strzałki jak WASD),
+- prędkość: Wolno / Średnio / Szybko = 35 / 65 / 100% limitów backendu (domyślnie 0,5 m/s, 0,4 m/s w bok, 0,8 rad/s),
+- aplikacja wysyła komendę ~10 razy/s; po 0,5 s ciszy (puszczone sterowanie, zerwane Wi-Fi) backend zatrzymuje robota.
+
+Tryb manualny i misja poszukiwania wykluczają się (oba biorą lease robota).
 
 ## Narzędzia (`tools/`)
 
@@ -83,4 +96,7 @@ Obecnie w `public/mock/demo/`: maski dla `IMG_2544`–`IMG_2547.jpeg` (zielone e
 ## Zmiany w backendzie
 
 - `backend/routers/connection.py` — `GET/POST /connection` (dane połączenia z aplikacji, ważne do restartu backendu),
-- `backend/main.py` — import i podpięcie tego routera.
+- `backend/main.py` — import i podpięcie routerów `connection` i `manual`,
+- `backend/routers/manual.py` + `backend/services/manual_control/` — tryb manualny (sesja, deadman, podgląd kamer),
+- `backend/mock/manual.py` — tryb manualny bez robota (`SPOT_MODE=mock`),
+- `backend/routers/camera.py` — `live.mjpg` bierze podgląd z eksploracji albo z trybu manualnego.

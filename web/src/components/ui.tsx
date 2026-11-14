@@ -26,7 +26,7 @@ export function Placeholder({ label, className = '' }: { label: string; classNam
   return <div className={`ph ${className}`}>{label}</div>;
 }
 
-const CAMERAS: { source: CameraSource; label: string }[] = [
+export const CAMERAS: { source: CameraSource; label: string }[] = [
   { source: 'frontleft', label: 'Przód L' },
   { source: 'frontright', label: 'Przód P' },
   { source: 'left', label: 'Lewa' },
