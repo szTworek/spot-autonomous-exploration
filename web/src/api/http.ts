@@ -371,7 +371,7 @@ export class HttpApi implements Api {
   }
 
   probabilityMapUrl(): string {
-    return `${BASE}/exploration/map.png?layer=probability`;
+    return `${BASE}/exploration/map.png?layer=belief`;
   }
 
   subscribe(listener: (event: StreamEvent) => void): () => void {

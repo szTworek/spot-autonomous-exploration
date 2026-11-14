@@ -8,7 +8,7 @@ import type { CameraSource } from '../api/types';
 /** Podgląd jednej kamery na żywo (kolejne klatki z backendu, useLiveFrame). Bez obrazu — mock, kamera
  *  niesprawna albo podgląd jeszcze nie wystartował — pokazuje placeholder i co kilka sekund próbuje ponownie.
  *  src: zamiast podglądu na żywo konkretny obraz (np. zrzut z końca misji); null = placeholder.
- *  Backend wysyła wszystkie obrazy już w pionie (tak, jak widzi je model P(obiekt)). */
+ *  Backend wysyła wszystkie obrazy już w pionie (tak, jak widzi je model prawdopodobieństwa). */
 export function CameraFeed({
   source,
   label,
@@ -60,8 +60,8 @@ export function CameraFeed({
 }
 
 /** Kamera powiększona w oknie dialogowym (zamykanie: tło, ✕, Esc).
- *  probabilityUrl (misja z wykrywaniem): przełącznik na ostatnie zdjęcie z mapą cieplną P(obiekt),
- *  odświeżane co sekundę; null = mock (placeholder). probabilitySrc: gotowy obraz P(obiekt) (zrzut). */
+ *  probabilityUrl (misja z wykrywaniem): przełącznik na ostatnie zdjęcie z mapą cieplną prawdopodobieństwa,
+ *  odświeżane co sekundę; null = mock (placeholder). probabilitySrc: gotowy obraz prawdopodobieństwa (zrzut). */
 export function CameraDialog({
   source,
   label,
@@ -111,7 +111,7 @@ export function CameraDialog({
               Obraz
             </button>
             <button type="button" className={layer === 'prob' ? 'on' : ''} onClick={() => setLayer('prob')}>
-              P(obiekt)
+              Prawdopodobieństwo
             </button>
           </div>
         ) : null}
@@ -120,7 +120,7 @@ export function CameraDialog({
             <CameraFeed
               key="prob"
               source={source}
-              label={probabilitySrc !== undefined || probability ? `${label} · P(obiekt)` : `${label} · P(obiekt) — czekam na dane`}
+              label={probabilitySrc !== undefined || probability ? `${label} · prawdopodobieństwo` : `${label} · prawdopodobieństwo — czekam na dane`}
               active
               src={probability}
               main

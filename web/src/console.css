@@ -475,7 +475,7 @@ button.cv:hover {
   height: 100%;
 }
 
-/* mapy i P(obiekt) na jasnym tle, jak w reszcie aplikacji */
+/* mapy i prawdopodobieństwo na jasnym tle, jak w reszcie aplikacji */
 .cv:has(.cv-map),
 .cv:has(.cv-fill) {
   background: var(--unknown);

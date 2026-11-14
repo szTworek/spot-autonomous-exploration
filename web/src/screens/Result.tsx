@@ -35,7 +35,7 @@ type Props = {
   snapshot: Snapshot | null;
   durationMs: number;
   error: string | null;
-  /** Sesja liczyła P(obiekt) (VISION=on): mapa P(obiekt) i nakładki na zdjęciach. */
+  /** Sesja liczyła prawdopodobieństwo (VISION=on): mapa prawdopodobieństwa i nakładki na zdjęciach. */
   vision: boolean;
   actions: ResultAction[];
 };
@@ -107,7 +107,7 @@ export function Result({ kind, outcome, snapshot, durationMs, error, vision, act
       value={layer}
       options={[
         { value: 'photo', label: 'Zdjęcia' },
-        { value: 'prob', label: 'P(obiekt)' },
+        { value: 'prob', label: 'Prawdopodobieństwo' },
       ]}
       onChange={setLayer}
     />
@@ -160,7 +160,7 @@ export function Result({ kind, outcome, snapshot, durationMs, error, vision, act
             value={mapView}
             options={[
               { value: 'map', label: 'Mapa' },
-              { value: 'prob', label: 'P(obiekt)' },
+              { value: 'prob', label: 'Prawdopodobieństwo' },
             ]}
             onChange={setMapView}
           />

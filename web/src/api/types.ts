@@ -81,7 +81,7 @@ export type MissionCapture = {
   objectCamera: CameraSource | null;
   /** URL zdjęcia każdej kamery; null = brak zrzutu tej kamery (placeholder). */
   images: Record<CameraSource, string | null>;
-  /** To samo ujęcie z mapą cieplną P(obiekt) (tylko misja z wykrywaniem); null = brak. */
+  /** To samo ujęcie z mapą cieplną prawdopodobieństwa (tylko misja z wykrywaniem); null = brak. */
   probabilityImages: Record<CameraSource, string | null>;
 };
 
@@ -100,7 +100,7 @@ export type ManualState = {
   velocity: Velocity | null;
   /** Limity prędkości backendu [m/s, rad/s]. */
   limits: Velocity | null;
-  /** Sterowanie z szukaniem przedmiotu: mapa, P(obiekt) i wykrycie idą strumieniem misji (subscribe). */
+  /** Sterowanie z szukaniem przedmiotu: mapa, prawdopodobieństwo i wykrycie idą strumieniem misji (subscribe). */
   search: boolean;
 };
 
@@ -144,9 +144,10 @@ export interface Api {
   /** Podgląd kamery na żywo (useLiveFrame): listener dostaje każdą nową klatkę JPEG, a null, gdy podgląd
    *  zniknął (koniec sesji). Wszystkie kamery idą jednym WebSocketem. Zwraca rezygnację. Mock nic nie wysyła. */
   subscribeCamera(source: CameraSource, listener: (frame: Blob | null) => void): () => void;
-  /** Ostatnie zdjęcie kamery z mapą cieplną P(obiekt) (odświeżać co ~1 s) albo null (mock). */
+  /** Ostatnie zdjęcie kamery z mapą cieplną prawdopodobieństwa (odświeżać co ~1 s) albo null (mock). */
   cameraProbabilityUrl(source: CameraSource): string | null;
-  /** Mapa P(obiekt) komórek (PNG z backendu, odświeżać) albo null (mock). */
+  /** Mapa prawdopodobieństwa (PNG z backendu, odświeżać) albo null (mock): mapa przeszukania L(c)
+   *  (warstwa belief, SearchBelief), czyli ta, na której eksploracja wybiera cele i wykrywa obiekt. */
   probabilityMapUrl(): string | null;
 
   /** Zrzut wszystkich kamer z końca misji (przy znalezieniu: zdjęcie przedmiotu + pozostałe kamery). */
