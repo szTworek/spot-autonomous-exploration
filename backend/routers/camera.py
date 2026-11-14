@@ -8,6 +8,7 @@ Podgląd w przeglądarce: panel GET /debug
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -17,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from services.autonomous_exploration.manager import manager
 from services.manual_control.manager import manual_manager
+from services.camera_mapping.preview import CameraPreview
 from services.camera_mapping.projection import ViewProjection
 from services.camera_mapping.render import (
     colour_layer_overlay,
@@ -169,25 +171,52 @@ async def camera_overlay(
 async def camera_live(source: str) -> StreamingResponse:
     """Podgląd na żywo (MJPEG: przeglądarka pokazuje go w <img> jak wideo) z wątku podglądu —
     same JPEG-i z robota, kilka klatek/s, niezależnie od wolniejszego cyklu mapowania."""
-    # Podgląd daje eksploracja albo tryb manualny — bierzemy ten, który działa.
-    previews = [p for p in (manual_manager.get_camera_preview(), manager.get_camera_preview()) if p is not None]
-    preview = next((p for p in previews if p.is_alive()), previews[0] if previews else None)
-    if preview is None or source not in preview.sources:
+    preview = _live_preview(source)
+    if preview is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Brak podglądu tej kamery — uruchom eksplorację lub tryb manualny (camera_preview_hz > 0).",
         )
 
     async def frames():
-        last_seq = -1
-        while preview.is_alive() or (preview.latest(source) and preview.latest(source).seq != last_seq):
-            frame = preview.latest(source)
+        current, last_seq, lost_at = preview, -1, None
+        while True:
+            frame = current.latest(source)
             if frame is not None and frame.seq != last_seq:
                 last_seq = frame.seq
                 yield _mjpeg_part(frame.jpeg)
+            if not current.is_alive():
+                # Sesja się skończyła: przejmujemy podgląd następnej, a gdy żadnej nie ma przez
+                # _PREVIEW_HANDOFF_S, kończymy strumień (aplikacja i tak chowa wtedy obraz).
+                following = _live_preview(source)
+                if following is None:
+                    lost_at = lost_at if lost_at is not None else time.monotonic()
+                    if time.monotonic() - lost_at > _PREVIEW_HANDOFF_S:
+                        return
+                    await asyncio.sleep(0.2)
+                    continue
+                current, last_seq, lost_at = following, -1, None
             await asyncio.sleep(0.03)
 
     return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame", headers=_NO_CACHE)
+
+
+# Ile strumień MJPEG czeka na podgląd kolejnej sesji, zanim się zamknie [s].
+_PREVIEW_HANDOFF_S = 10.0
+
+
+def _live_preview(source: str) -> Optional[CameraPreview]:
+    """Działający podgląd z tą kamerą: trybu manualnego albo eksploracji (wykluczają się).
+
+    Managery trzymają też ostatnią, zakończoną sesję. Jej zatrzymanego podglądu nie wolno
+    podawać: strumień wysłałby jedną starą klatkę i zamknął się bez błędu, więc <img> w aplikacji
+    zostałby z zamrożonym obrazem i nie spróbowałby ponownie (np. start nowej sesji, zanim jej
+    podgląd ruszy — łączenie z robotem). 404 każe aplikacji ponowić za kilka sekund.
+    """
+    for candidate in (manual_manager.get_camera_preview(), manager.get_camera_preview()):
+        if candidate is not None and candidate.is_alive() and source in candidate.sources:
+            return candidate
+    return None
 
 
 @router.post("/{source}/project")
