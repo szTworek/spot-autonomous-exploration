@@ -72,6 +72,17 @@ export type MaskPoint = [number, number, 0 | 1];
 
 export type CameraSource = 'frontleft' | 'frontright' | 'left' | 'right' | 'back';
 
+/** Zrzut kamer z końca misji (ekran wyniku). */
+export type MissionCapture = {
+  found: boolean;
+  /** Kamera, na której jest znaleziony przedmiot (zaznaczony na zdjęciu) albo null. */
+  objectCamera: CameraSource | null;
+  /** URL zdjęcia każdej kamery; null = brak zrzutu tej kamery (placeholder). */
+  images: Record<CameraSource, string | null>;
+  /** Zdjęcia już w pionie (mock) — bez obracania jak obraz z kamer Spota. */
+  upright: boolean;
+};
+
 /** Tryb manualny (sterowanie z joysticka / WASD). */
 export type ManualStatus = 'idle' | 'connecting' | 'running' | 'stopped' | 'error';
 
@@ -125,6 +136,6 @@ export interface Api {
   /** Podgląd kamery na żywo (MJPEG) albo null, gdy go nie ma (mock). */
   cameraUrl(source: CameraSource): string | null;
 
-  /** Zdjęcie znalezionego przedmiotu albo null (backend jeszcze go nie zapisuje). */
-  foundPhotoUrl(): Promise<string | null>;
+  /** Zrzut wszystkich kamer z końca misji (przy znalezieniu: zdjęcie przedmiotu + pozostałe kamery). */
+  missionCapture(): Promise<MissionCapture>;
 }

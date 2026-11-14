@@ -126,7 +126,12 @@ export default function App() {
           snapshot={snapshot}
           durationMs={result.durationMs}
           error={result.error}
-          onNew={() => setScreen('start')}
+          onRetry={async () => {
+            await api.startMission();
+            missionStarted();
+          }}
+          onNewExploration={() => setScreen('photos')}
+          onHome={() => setScreen('start')}
         />
       ) : null;
       break;

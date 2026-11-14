@@ -4,7 +4,8 @@
  *   Spocie (tools/generate_mock_session.py), w tempie nagrania; klatki mają ten sam format co strumień,
  * - zdjęcia i maski: w pamięci przeglądarki; zdjęcia demo (public/mock/demo, z notebooka Colab) dostają
  *   prawdziwe maski SAM rozpoznane po rozmiarze pliku, inne — prostą segmentację po kolorze (lib/segment.ts),
- * - zdjęcie znalezionego przedmiotu: public/mock/demo/found.jpg (mapa cieplna modelu Alberta), jeśli jest,
+ * - zrzut kamer na koniec misji: przy znalezieniu zdjęcie przedmiotu = public/mock/demo/found.jpg (mapa
+ *   cieplna modelu Alberta), jeśli jest; pozostałe kamery = placeholdery,
  * - połączenie, budowa modelu: tylko opóźnienia, jak w prawdziwym backendzie,
  * - tryb manualny: udawane wstawanie, komendy tylko odbijane w stanie (kamery = placeholdery).
  * Tempo odtwarzania można zmienić parametrem ?speed=2 w adresie.
@@ -21,6 +22,7 @@ import type {
   ManualLink,
   ManualState,
   MaskPoint,
+  MissionCapture,
   MissionStatus,
   Point,
   ReferenceImage,
@@ -229,9 +231,16 @@ export class MockApi implements Api {
     return null;
   }
 
-  async foundPhotoUrl(): Promise<string | null> {
-    const demo = await this.loadDemo();
-    return demo?.found ? DEMO_BASE + demo.found : null;
+  async missionCapture(): Promise<MissionCapture> {
+    const found = this.status.search?.mode === 'FOUND';
+    const demo = found ? await this.loadDemo() : null;
+    const photo = demo?.found ? DEMO_BASE + demo.found : null;
+    return {
+      found,
+      objectCamera: found ? 'frontleft' : null,
+      images: { frontleft: photo, frontright: null, left: null, right: null, back: null },
+      upright: true,
+    };
   }
 
   private loadDemo(): Promise<DemoManifest | null> {

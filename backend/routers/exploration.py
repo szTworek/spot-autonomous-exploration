@@ -93,6 +93,25 @@ async def get_exploration_status() -> dict:
     return _status_payload()
 
 
+@router.get("/capture")
+async def mission_capture() -> dict:
+    """Zrzut wszystkich kamer z końca misji (ekran wyniku): przy znalezieniu obiektu kamera, która go
+    widzi, ma zaznaczony obiekt (object_camera). available=false, gdy zrzutu nie ma."""
+    capture = manager.get_capture()
+    if capture is None:
+        return {"available": False, "found": False, "taken_at": None, "object_camera": None, "target": None, "cameras": []}
+    return capture.to_dict()
+
+
+@router.get("/capture/{source}.jpg")
+async def mission_capture_image(source: str) -> Response:
+    capture = manager.get_capture()
+    jpeg = capture.frames.get(source) if capture is not None else None
+    if jpeg is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Brak zrzutu kamery '{source}'.")
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @router.get("/map.png")
 async def exploration_map(
     layer: str = Query("occupancy", pattern="^(occupancy|colour|probability|belief)$"),

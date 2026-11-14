@@ -11,6 +11,7 @@ import type {
   ManualState,
   ManualStatus,
   MaskPoint,
+  MissionCapture,
   MissionStatus,
   Point,
   ReferenceImage,
@@ -235,8 +236,15 @@ export class HttpApi implements Api {
     return new HttpManualLink(listener);
   }
 
-  async foundPhotoUrl(): Promise<null> {
-    return null; // silnik nie zapisuje jeszcze klatki z chwili FOUND
+  async missionCapture(): Promise<MissionCapture> {
+    const data = await (await request('/exploration/capture')).json();
+    const cameras: string[] = Array.isArray(data.cameras) ? data.cameras : [];
+    const stamp = encodeURIComponent(String(data.taken_at ?? Date.now()));
+    const images = {} as Record<CameraSource, string | null>;
+    for (const source of ['frontleft', 'frontright', 'left', 'right', 'back'] as CameraSource[]) {
+      images[source] = cameras.includes(source) ? `${BASE}/exploration/capture/${source}.jpg?t=${stamp}` : null;
+    }
+    return { found: Boolean(data.found), objectCamera: data.object_camera ?? null, images, upright: false };
   }
 
   cameraUrl(source: CameraSource): string {

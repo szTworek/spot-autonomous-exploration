@@ -37,8 +37,17 @@ export const CAMERAS: { source: CameraSource; label: string }[] = [
 const CAMERA_RETRY_MS = 3000;
 
 /** Podgląd kamer: w prod MJPEG z backendu, w mocku placeholdery. Kamera bez obrazu (jeszcze nie
- *  wystartowała, niesprawna) pokazuje placeholder i jest odpytywana ponownie co kilka sekund. */
-export function CameraTiles({ active, blind = [] }: { active: boolean; blind?: string[] }) {
+ *  wystartowała, niesprawna) pokazuje placeholder i jest odpytywana ponownie co kilka sekund.
+ *  onSelect: kliknięcie kafelka (np. powiększenie w oknie dialogowym). */
+export function CameraTiles({
+  active,
+  blind = [],
+  onSelect,
+}: {
+  active: boolean;
+  blind?: string[];
+  onSelect?: (source: CameraSource) => void;
+}) {
   const [attempt, setAttempt] = useState<Record<string, number>>({});
   const [failed, setFailed] = useState<Record<string, boolean>>({});
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -59,12 +68,25 @@ export function CameraTiles({ active, blind = [] }: { active: boolean; blind?: s
     <div className="cams">
       {CAMERAS.map(({ source, label }) => {
         const base = active && !blind.includes(source) ? api.cameraUrl(source) : null;
-        if (!base) return <Placeholder key={source} label={label} className="cam-ph" />;
-        return (
-          <figure key={source} className="cam">
+        const tile = !base ? (
+          <Placeholder label={label} className="cam-ph" />
+        ) : (
+          <figure className="cam">
             {failed[source] ? null : <img src={`${base}?r=${attempt[source] ?? 0}`} alt="" onError={() => onError(source)} />}
             <figcaption>{label}</figcaption>
           </figure>
+        );
+        if (!onSelect) return <div key={source}>{tile}</div>;
+        return (
+          <button
+            key={source}
+            type="button"
+            className="cam-open"
+            onClick={() => onSelect(source)}
+            aria-label={`Powiększ kamerę ${label}`}
+          >
+            {tile}
+          </button>
         );
       })}
     </div>

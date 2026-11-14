@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 
 import { api } from '../api';
-import type { Snapshot, StatusInfo } from '../api/types';
+import type { CameraSource, Snapshot, StatusInfo } from '../api/types';
+import { CameraDialog } from '../components/CameraFeed';
 import { MapCanvas } from '../components/MapCanvas';
-import { CameraTiles, ConfirmSheet, Placeholder } from '../components/ui';
+import { CAMERAS, CameraTiles, Placeholder } from '../components/ui';
 import { formatDuration, formatMeters, polylineLength } from '../lib/grid';
 
 type Props = {
@@ -24,7 +25,7 @@ function phase(status: StatusInfo, snapshot: Snapshot | null): { label: string; 
 
 export function Mission({ status, snapshot, startedAt, linkUp }: Props) {
   const [tab, setTab] = useState<'map' | 'prob'>('map');
-  const [confirm, setConfirm] = useState(false);
+  const [zoomed, setZoomed] = useState<CameraSource | null>(null);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -41,8 +42,8 @@ export function Mission({ status, snapshot, startedAt, linkUp }: Props) {
     return () => window.removeEventListener('beforeunload', guard);
   }, []);
 
+  // STOP działa od razu, bez potwierdzenia — to przycisk bezpieczeństwa.
   async function stop() {
-    setConfirm(false);
     setStopping(true);
     setError(null);
     try {
@@ -104,7 +105,7 @@ export function Mission({ status, snapshot, startedAt, linkUp }: Props) {
         <aside className="mission-side">
           <section className="section">
             <span className="label">Kamery</span>
-            <CameraTiles active={status.running} blind={status.blindCameras} />
+            <CameraTiles active={status.running} blind={status.blindCameras} onSelect={setZoomed} />
           </section>
           <section className="section desktop-only">
             <span className="label">Prawdopodobieństwo</span>
@@ -112,14 +113,20 @@ export function Mission({ status, snapshot, startedAt, linkUp }: Props) {
           </section>
           <span className="spacer" />
           {error ? <p className="error">{error}</p> : null}
-          <button type="button" className="btn btn-stop" disabled={stopping} onClick={() => setConfirm(true)}>
-            STOP
+          <button type="button" className="btn btn-stop" disabled={stopping} onClick={stop}>
+            {stopping ? 'ZATRZYMYWANIE' : 'STOP'}
           </button>
         </aside>
       </div>
 
-      {confirm ? (
-        <ConfirmSheet title="Zatrzymać Spota?" confirmLabel="Zatrzymaj" onConfirm={stop} onCancel={() => setConfirm(false)} />
+      {zoomed ? (
+        <CameraDialog
+          source={zoomed}
+          label={CAMERAS.find((c) => c.source === zoomed)!.label}
+          active={status.running}
+          blind={status.blindCameras.includes(zoomed)}
+          onClose={() => setZoomed(null)}
+        />
       ) : null}
     </div>
   );
