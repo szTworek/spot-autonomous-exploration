@@ -60,6 +60,7 @@ class MockExplorationEngine:
         self._latest: Optional[MapSnapshot] = None
         # Tryb manualny z szukaniem: komendy są przyjmowane, ale nagranie i tak jedzie samo.
         self.manual_command = ManualCommand(ManualParams()) if params.control == "manual" else None
+        self._v_max = params.v_max
 
     # --- API stanu (thread-safe), identyczne jak w ExplorationEngine ---
 
@@ -70,6 +71,16 @@ class MockExplorationEngine:
     def status(self) -> str:
         with self._lock:
             return self._status
+
+    @property
+    def speed(self) -> float:
+        with self._lock:
+            return self._v_max
+
+    def set_speed(self, v_max: float) -> None:
+        """Nagranie jedzie swoim tempem — prędkość tylko zapamiętujemy (widać ją w /status)."""
+        with self._lock:
+            self._v_max = v_max
 
     @property
     def iteration(self) -> int:

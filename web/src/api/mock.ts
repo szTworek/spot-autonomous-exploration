@@ -438,7 +438,16 @@ export class MockApi implements Api {
     };
   }
 
-  async startMission(): Promise<void> {
+  /** Nagranie jedzie swoim tempem — prędkość tylko zapamiętujemy (jak MockExplorationEngine). */
+  missionSpeed = 0.35;
+
+  async setMissionSpeed(speed: number): Promise<void> {
+    if (!this.status.running) throw new Error('Brak aktywnej sesji eksploracji.');
+    this.missionSpeed = speed;
+  }
+
+  async startMission({ speed: missionSpeed }: { speed?: number } = {}): Promise<void> {
+    if (missionSpeed) this.missionSpeed = missionSpeed;
     if (this.status.running) throw new Error('Misja już trwa.');
     if (this.manual.running) throw new Error('Działa tryb manualny — zakończ go przed misją poszukiwania.');
     const session = await this.loadSession();

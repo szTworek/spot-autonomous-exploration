@@ -6,6 +6,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+# Zakres prędkości misji ustawianej suwakiem w aplikacji [m/s] (POST /exploration/speed).
+SPEED_MIN = 0.10
+SPEED_MAX = 0.50
+
 
 class ExplorationParams(BaseModel):
     """Parametry pętli eksploracji.
@@ -104,3 +108,9 @@ class ExplorationParams(BaseModel):
         default=0.02, gt=0.0, lt=1.0, description="Fałszywy alarm na komórkę i spojrzenie (do kalibracji)."
     )
     belief_p0: float = Field(default=0.01, gt=0.0, lt=1.0, description="Prior 'obiekt w komórce' dla P_cell.")
+
+
+def rot_for_speed(v_max: float) -> float:
+    """Max prędkość obrotu dla danej prędkości liniowej: ta sama proporcja co w wartościach domyślnych."""
+    fields = ExplorationParams.model_fields
+    return float(fields["v_rot_max"].default) * v_max / float(fields["v_max"].default)

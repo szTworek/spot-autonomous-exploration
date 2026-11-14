@@ -7,9 +7,11 @@ type Props = {
   snapshot: Snapshot | null;
   /** live = w trakcie misji (ścieżka i cel), result = podsumowanie (linia start -> przedmiot). */
   variant: 'live' | 'result';
+  /** Ciemna konsola (misja, tryb manualny, podsumowanie): jasne ściany na ciemnym tle. */
+  dark?: boolean;
 };
 
-const C = {
+const LIGHT = {
   unknown: [195, 201, 206],
   free: [248, 249, 247],
   occupied: [43, 48, 54],
@@ -19,6 +21,20 @@ const C = {
   verify: '#e08a00',
   found: '#0d8a5c',
   ink: '#151a1f',
+  inkText: '#ffffff',
+};
+
+const DARK: typeof LIGHT = {
+  unknown: [18, 23, 27],
+  free: [56, 66, 74],
+  occupied: [233, 238, 242],
+  accent: '#4d8dff',
+  trail: 'rgba(77, 141, 255, 0.85)',
+  trailDone: 'rgba(77, 141, 255, 0.6)',
+  verify: '#f0a432',
+  found: '#26b27e',
+  ink: '#e7ecf0',
+  inkText: '#0d1114',
 };
 
 const MIN_VIEW_M = 6; // najmniejszy kadr, żeby pierwsza klatka nie była przybliżona do kilku komórek
@@ -52,15 +68,18 @@ function union(a: Bounds | null, b: Bounds | null): Bounds | null {
   return { c0: Math.min(a.c0, b.c0), c1: Math.max(a.c1, b.c1), r0: Math.min(a.r0, b.r0), r1: Math.max(a.r1, b.r1) };
 }
 
-export function MapCanvas({ snapshot, variant }: Props) {
+export function MapCanvas({ snapshot, variant, dark = false }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boundsRef = useRef<{ bounds: Bounds | null; iteration: number }>({ bounds: null, iteration: 0 });
   const snapRef = useRef(snapshot);
   snapRef.current = snapshot;
+  const darkRef = useRef(dark);
+  darkRef.current = dark;
 
   const draw = () => {
     const canvas = canvasRef.current;
     const s = snapRef.current;
+    const C = darkRef.current ? DARK : LIGHT;
     if (!canvas) return;
     const box = canvas.parentElement!.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
@@ -209,7 +228,7 @@ export function MapCanvas({ snapshot, variant }: Props) {
       g.beginPath();
       g.roundRect(mx - tw / 2 - 6 * dpr, my - 10 * dpr, tw + 12 * dpr, 20 * dpr, 5 * dpr);
       g.fill();
-      g.fillStyle = '#fff';
+      g.fillStyle = C.inkText;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText(label, mx, my + 0.5 * dpr);
@@ -218,7 +237,7 @@ export function MapCanvas({ snapshot, variant }: Props) {
     // podejrzane / znalezione miejsce (search.target)
     if (target && (s.search?.mode === 'VERIFY' || found)) {
       const color = found ? C.found : C.verify;
-      g.fillStyle = found ? 'rgba(13, 138, 92, 0.22)' : 'rgba(224, 138, 0, 0.22)';
+      g.fillStyle = found ? 'rgba(13, 138, 92, 0.28)' : 'rgba(224, 138, 0, 0.28)';
       g.beginPath();
       g.arc(X(target[0]), Y(target[1]), 13 * dpr, 0, Math.PI * 2);
       g.fill();

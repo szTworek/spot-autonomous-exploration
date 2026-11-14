@@ -218,8 +218,12 @@ export class HttpApi implements Api {
     await request('/object-model/api/build', { method: 'POST' });
   }
 
-  async startMission(): Promise<void> {
-    await postJson('/exploration/start', { goal_strategy: 'belief' });
+  async startMission({ speed }: { speed?: number } = {}): Promise<void> {
+    await postJson('/exploration/start', { goal_strategy: 'belief', ...(speed ? { v_max: speed } : {}) });
+  }
+
+  async setMissionSpeed(speed: number): Promise<void> {
+    await postJson('/exploration/speed', { v_max: speed });
   }
 
   async stopMission(): Promise<void> {

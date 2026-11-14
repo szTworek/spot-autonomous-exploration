@@ -1,10 +1,34 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { api } from '../api';
-import type { CameraSource, Snapshot, StatusInfo } from '../api/types';
-import { CameraDialog, CameraTiles } from '../components/CameraFeed';
-import { LiveImage, useMedia } from '../components/LiveImage';
-import { MapCanvas } from '../components/MapCanvas';
+import { MISSION_SPEED, type Snapshot, type StatusInfo } from '../api/types';
+import {
+  Banner,
+  Chip,
+  ConsoleBar,
+  ConsoleBody,
+  LiveCam,
+  MISSION_SPEED_KEY,
+  MapView,
+  Panel,
+  ProbCam,
+  ProbMapView,
+  Segmented,
+  SpeedSlider,
+  StopButton,
+  Tele,
+  VIEW_CAMERAS,
+  VIEW_META,
+  ViewTile,
+  isCamView,
+  useConsoleKeys,
+  useNow,
+  useStoredNumber,
+  useViewSlots,
+  viewToward,
+  type Tone,
+  type ViewKey,
+} from '../components/Console';
 import { CAMERAS } from '../components/ui';
 import { formatDuration, formatMeters, polylineLength } from '../lib/grid';
 
@@ -17,9 +41,11 @@ type Props = {
   vision: boolean;
 };
 
-const PROB_LABEL = 'P(obiekt) — czekam na dane z kamer';
+/** Powyżej tej prędkości mapa i P(obiekt) dostają wyraźnie mniej klatek na metr trasy. */
+const FAST_SPEED = 0.4;
+const SPEED_SEND_MS = 150;
 
-function phase(status: StatusInfo, snapshot: Snapshot | null): { label: string; tone: string } {
+function phase(status: StatusInfo, snapshot: Snapshot | null): { label: string; tone: Tone } {
   if (status.status === 'connecting' || (status.status === 'running' && !snapshot)) {
     return { label: 'Uruchamianie', tone: 'wait' };
   }
@@ -28,18 +54,16 @@ function phase(status: StatusInfo, snapshot: Snapshot | null): { label: string; 
   return { label: 'Eksploracja', tone: 'explore' };
 }
 
+const camLabel = (source: string) => CAMERAS.find((c) => c.source === source)!.label;
+
 export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) {
-  const [tab, setTab] = useState<'map' | 'prob'>('map');
-  const [zoomed, setZoomed] = useState<CameraSource | null>(null);
-  const desktop = useMedia('(min-width: 900px)');
+  const { main, slots, select } = useViewSlots('map', vision ? ['front', 'left', 'right', 'back', 'prob'] : ['front', 'left', 'right', 'back']);
+  const [layer, setLayer] = useState<'photo' | 'prob'>('photo');
+  const [speed, setSpeed] = useStoredNumber(MISSION_SPEED_KEY, MISSION_SPEED.initial, MISSION_SPEED.min, MISSION_SPEED.max);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [now, setNow] = useState(Date.now());
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const [speedError, setSpeedError] = useState<string | null>(null);
+  const now = useNow(1000);
 
   // Zamknięcie karty w trakcie misji wymaga potwierdzenia.
   useEffect(() => {
@@ -48,8 +72,23 @@ export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) 
     return () => window.removeEventListener('beforeunload', guard);
   }, []);
 
+  // Suwak: zmiana trafia do backendu po krótkiej chwili bez ruchu (nie przy każdym pikselu).
+  const sentSpeed = useRef(speed);
+  useEffect(() => {
+    if (speed === sentSpeed.current || !status.running) return;
+    const timer = setTimeout(() => {
+      sentSpeed.current = speed;
+      api
+        .setMissionSpeed(speed)
+        .then(() => setSpeedError(null))
+        .catch((e: Error) => setSpeedError(`Nie udało się zmienić prędkości: ${e.message}`));
+    }, SPEED_SEND_MS);
+    return () => clearTimeout(timer);
+  }, [speed, status.running]);
+
   // STOP działa od razu, bez potwierdzenia — to przycisk bezpieczeństwa.
   async function stop() {
+    if (stopping) return;
     setStopping(true);
     setError(null);
     try {
@@ -60,94 +99,139 @@ export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) 
     }
   }
 
+  const step = (direction: -1 | 1) =>
+    setSpeed((v) => Math.min(MISSION_SPEED.max, Math.max(MISSION_SPEED.min, Math.round((v + direction * MISSION_SPEED.step) * 100) / 100)));
+
+  useConsoleKeys({
+    onStop: stop,
+    onView: select,
+    onSpeed: step,
+    onLayer: vision ? () => setLayer((l) => (l === 'photo' ? 'prob' : 'photo')) : undefined,
+  });
+
   const { label, tone } = phase(status, snapshot);
+  const search = snapshot?.search ?? status.search;
+  const verifying = search?.mode === 'VERIFY';
+  const suspectView = verifying ? viewToward(snapshot?.robot ?? null, search?.target ?? null) : null;
   const elapsed = startedAt ? now - startedAt : 0;
   const travelled = snapshot ? polylineLength(snapshot.trajectory) : 0;
 
-  return (
-    <div className="screen mission">
-      <header className="bar mission-bar">
-        <span className={`status status-${tone}`}>
-          <span className="pulse" />
-          {label}
+  function content(view: ViewKey, isMain: boolean) {
+    if (view === 'map') return <MapView snapshot={snapshot} variant="live" legend={isMain} />;
+    if (view === 'prob') return <ProbMapView />;
+    return VIEW_CAMERAS[view].map((source) =>
+      isMain && vision && layer === 'prob' ? (
+        <ProbCam key={`p-${source}`} source={source} label={camLabel(source)} active={status.running} />
+      ) : (
+        <LiveCam key={source} source={source} label={camLabel(source)} active={status.running} blind={status.blindCameras.includes(source)} />
+      ),
+    );
+  }
+
+  const alert =
+    verifying && search ? (
+      <div className="cv-alert" role="status">
+        <b>Podejrzany obiekt</b>
+        <span>
+          P = {search.probability.toFixed(2)}
+          {suspectView ? ` · kamera ${VIEW_META[suspectView].name}` : ''} · robot podjeżdża, żeby sprawdzić
         </span>
-        <span className="spacer" />
-        <div className="tele">
-          <span>
-            <i>czas</i>
-            {formatDuration(elapsed)}
-          </span>
-          <span>
-            <i>trasa</i>
-            {formatMeters(travelled)}
-          </span>
-        </div>
-      </header>
-
-      {!linkUp ? <div className="banner banner-err">Brak połączenia z serwerem</div> : null}
-      {status.blindCameras.length ? (
-        <div className="banner banner-warn">Tryb awaryjny: niesprawne kamery {status.blindCameras.join(', ')}</div>
-      ) : null}
-
-      <div className="mission-main">
-        <div className="mission-map">
-          {vision ? (
-            <div className="seg">
-              <button type="button" className={tab === 'map' ? 'on' : ''} onClick={() => setTab('map')}>
-                Mapa
-              </button>
-              <button type="button" className={tab === 'prob' ? 'on' : ''} onClick={() => setTab('prob')}>
-                Prawdopodobieństwo
-              </button>
-            </div>
-          ) : null}
-          {!vision || tab === 'map' ? (
-            <div className="map">
-              <MapCanvas snapshot={snapshot} variant="live" />
-            </div>
-          ) : (
-            <LiveImage url={api.probabilityMapUrl()} label={PROB_LABEL} className="map map-img" alt="Mapa P(obiekt)" />
-          )}
-        </div>
-
-        <aside className="mission-side">
-          <section className="section">
-            <span className="label">Kamery</span>
-            <CameraTiles active={status.running} blind={status.blindCameras} onSelect={setZoomed} />
-          </section>
-          {vision && desktop ? (
-            // Panel boczny pokazuje drugi z widoków, żeby mapa i P(obiekt) były widoczne naraz.
-            <section className="section">
-              <span className="label">{tab === 'map' ? 'Prawdopodobieństwo' : 'Mapa'}</span>
-              <button type="button" className="side-view" onClick={() => setTab(tab === 'map' ? 'prob' : 'map')} aria-label="Zamień widoki">
-                {tab === 'map' ? (
-                  <LiveImage url={api.probabilityMapUrl()} label={PROB_LABEL} className="prob map-img" alt="Mapa P(obiekt)" />
-                ) : (
-                  <div className="map prob">
-                    <MapCanvas snapshot={snapshot} variant="live" />
-                  </div>
-                )}
-              </button>
-            </section>
-          ) : null}
-          <span className="spacer" />
-          {error ? <p className="error">{error}</p> : null}
-          <button type="button" className="btn btn-stop" disabled={stopping} onClick={stop}>
-            {stopping ? 'ZATRZYMYWANIE' : 'STOP'}
+        {suspectView && suspectView !== main ? (
+          <button type="button" onClick={() => select(suspectView)}>
+            Pokaż {VIEW_META[suspectView].name} · {VIEW_META[suspectView].key}
           </button>
-        </aside>
+        ) : null}
       </div>
+    ) : null;
 
-      {zoomed ? (
-        <CameraDialog
-          source={zoomed}
-          label={CAMERAS.find((c) => c.source === zoomed)!.label}
-          active={status.running}
-          blind={status.blindCameras.includes(zoomed)}
-          probabilityUrl={vision ? api.cameraProbabilityUrl(zoomed) : undefined}
-          onClose={() => setZoomed(null)}
+  const areas = vision ? '"s0 s0" "s1 s2" "s3 s4"' : '"s0 s0" "s1 s2" "s3 status"';
+
+  return (
+    <div className="console">
+      <ConsoleBar>
+        <Chip tone={tone} pulse>
+          {label}
+        </Chip>
+        {verifying && search ? <Chip tone="verify">P = {search.probability.toFixed(2)}</Chip> : null}
+        <Tele
+          items={[
+            ['czas', formatDuration(elapsed)],
+            ['trasa', formatMeters(travelled)],
+            ['iteracja', String(snapshot?.iteration ?? status.iteration)],
+          ]}
         />
-      ) : null}
+        <div className="cbar-end">
+          <SpeedSlider
+            id="mission-speed"
+            label="Prędkość"
+            value={speed}
+            min={MISSION_SPEED.min}
+            max={MISSION_SPEED.max}
+            step={MISSION_SPEED.step}
+            minLabel={MISSION_SPEED.min.toFixed(2)}
+            maxLabel={MISSION_SPEED.max.toFixed(2)}
+            display={`${speed.toFixed(2)} m/s`}
+            hint={speed > FAST_SPEED ? 'szybko: mniej klatek na metr' : null}
+            onChange={setSpeed}
+          />
+          <StopButton busy={stopping} onStop={stop} />
+        </div>
+      </ConsoleBar>
+
+      {!linkUp ? <Banner tone="err">Brak połączenia z serwerem</Banner> : null}
+      {error ? <Banner tone="err">{error}</Banner> : null}
+      {speedError ? <Banner tone="warn">{speedError}</Banner> : null}
+      {status.blindCameras.length ? <Banner tone="warn">Tryb awaryjny: niesprawne kamery {status.blindCameras.join(', ')}</Banner> : null}
+
+      <ConsoleBody
+        areas={areas}
+        rows="1.15fr 1fr 1fr"
+        main={
+          <ViewTile
+            view={main}
+            main
+            tone={suspectView === main ? 'verify' : undefined}
+            tools={
+              vision && isCamView(main) ? (
+                <Segmented
+                  value={layer}
+                  options={[
+                    { value: 'photo', label: 'Obraz' },
+                    { value: 'prob', label: 'P(obiekt)' },
+                  ]}
+                  onChange={setLayer}
+                />
+              ) : null
+            }
+            overlay={alert}
+          >
+            {content(main, true)}
+          </ViewTile>
+        }
+      >
+        {slots.map((view, i) => (
+          <ViewTile key={view} view={view} area={`s${i}`} tone={suspectView === view ? 'verify' : undefined} onSelect={() => select(view)}>
+            {content(view, false)}
+          </ViewTile>
+        ))}
+        {!vision ? (
+          <Panel area="status" title="Stan misji">
+            <dl className="ckv">
+              <dt>Faza</dt>
+              <dd>{label.toLowerCase()}</dd>
+              <dt>Iteracja</dt>
+              <dd>{snapshot?.iteration ?? status.iteration}</dd>
+              <dt>Czas</dt>
+              <dd>{formatDuration(elapsed)}</dd>
+              <dt>Trasa</dt>
+              <dd>{formatMeters(travelled)}</dd>
+              <dt>Prędkość maks.</dt>
+              <dd>{speed.toFixed(2)} m/s</dd>
+            </dl>
+            {snapshot?.message ?? status.message ? <p className="cmsg">{snapshot?.message ?? status.message}</p> : null}
+          </Panel>
+        ) : null}
+      </ConsoleBody>
     </div>
   );
 }

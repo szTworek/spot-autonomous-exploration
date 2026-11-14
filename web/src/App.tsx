@@ -1,19 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { api, IS_MOCK } from './api';
-import type { ReferenceImage, Snapshot, StatusInfo } from './api/types';
+import { MISSION_SPEED, type ReferenceImage, type Snapshot, type StatusInfo } from './api/types';
+import { MISSION_SPEED_KEY, loadNumber } from './components/Console';
 import { Connect } from './screens/Connect';
 import { Manual } from './screens/Manual';
 import { MaskEditor } from './screens/MaskEditor';
 import { Mission } from './screens/Mission';
 import { Photos } from './screens/Photos';
-import { Result, type Outcome } from './screens/Result';
+import { Result, type Outcome, type ResultAction } from './screens/Result';
 import { Start } from './screens/Start';
 
 type Screen = 'connect' | 'start' | 'photos' | 'editor' | 'mission' | 'result' | 'manual';
 
 /** Po co są zdjęcia przedmiotu: misja autonomiczna albo tryb manualny z szukaniem. */
 type PhotosFor = 'mission' | 'manual';
+
+type ResultInfo = { kind: 'mission' | 'manual'; outcome: Outcome; durationMs: number; error: string | null };
+
+const NOTICE_MS = 8000;
 
 const IDLE: StatusInfo = {
   status: 'idle',
@@ -26,6 +31,10 @@ const IDLE: StatusInfo = {
   visionAvailable: false,
 };
 
+/** Misja startuje z prędkością ustawioną ostatnio suwakiem (zapamiętana w przeglądarce). */
+const startMission = () =>
+  api.startMission({ speed: loadNumber(MISSION_SPEED_KEY, MISSION_SPEED.initial, MISSION_SPEED.min, MISSION_SPEED.max) });
+
 export default function App() {
   const [screen, setScreen] = useState<Screen>('connect');
   const [hostname, setHostname] = useState('');
@@ -34,12 +43,12 @@ export default function App() {
   const [status, setStatus] = useState<StatusInfo>(IDLE);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
-  // Wykrywanie obiektu (P(obiekt)) w misji: wybór na ekranie zdjęć, domyślnie włączone, gdy backend je ma.
-  // Prawdopodobieństwo widać, gdy backend ma wykrywanie obiektu (VISION=on) — zapamiętane przy starcie misji.
+  // Prawdopodobieństwo widać, gdy backend ma wykrywanie obiektu (VISION=on) — zapamiętane przy starcie sesji.
   const [missionVision, setMissionVision] = useState(false);
   const [photosFor, setPhotosFor] = useState<PhotosFor>('mission');
   const [manualSearch, setManualSearch] = useState(false);
-  const [result, setResult] = useState<{ outcome: Outcome; durationMs: number; error: string | null } | null>(null);
+  const [result, setResult] = useState<ResultInfo | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   // Strumień jest jeden na całą aplikację; klatki trafiają do misji dopiero po jej starcie.
   const armed = useRef(false);
@@ -73,6 +82,7 @@ export default function App() {
           const outcome: Outcome =
             next.status === 'error' ? 'error' : next.status === 'stopped' ? 'stopped' : found ? 'found' : 'not-found';
           setResult({
+            kind: 'mission',
             outcome,
             durationMs: startedRef.current ? Date.now() - startedRef.current : 0,
             error: next.error,
@@ -83,6 +93,12 @@ export default function App() {
     [],
   );
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   function missionStarted() {
     setMissionVision(status.visionAvailable);
     snapshotRef.current = null;
@@ -92,6 +108,47 @@ export default function App() {
     setResult(null);
     armed.current = true;
     setScreen('mission');
+  }
+
+  function resultActions(info: ResultInfo): ResultAction[] {
+    const home = { label: 'Ekran główny', run: () => setScreen('start') };
+    if (info.kind === 'manual') {
+      return [
+        // Model przedmiotu jest już zbudowany — misja szuka tego samego przedmiotu, bez nowych zdjęć.
+        {
+          label: 'Szukaj dalej autonomicznie',
+          run: async () => {
+            await startMission();
+            missionStarted();
+          },
+        },
+        {
+          label: 'Steruj ponownie',
+          run: () => {
+            setManualSearch(true);
+            setScreen('manual');
+          },
+        },
+        home,
+      ];
+    }
+    return [
+      {
+        label: 'Spróbuj ponownie',
+        run: async () => {
+          await startMission();
+          missionStarted();
+        },
+      },
+      {
+        label: 'Nowa eksploracja',
+        run: () => {
+          setPhotosFor('mission');
+          setScreen('photos');
+        },
+      },
+      home,
+    ];
   }
 
   let content;
@@ -112,11 +169,14 @@ export default function App() {
           hostname={hostname}
           linkUp={linkUp}
           visionAvailable={status.visionAvailable}
+          notice={notice}
           onNext={() => {
+            setNotice(null);
             setPhotosFor('mission');
             setScreen('photos');
           }}
           onManual={(search) => {
+            setNotice(null);
             setManualSearch(search);
             if (search) {
               setPhotosFor('manual');
@@ -129,7 +189,26 @@ export default function App() {
       );
       break;
     case 'manual':
-      content = <Manual search={manualSearch} onExit={() => setScreen('start')} />;
+      content = (
+        <Manual
+          search={manualSearch}
+          onExit={(message) => {
+            setNotice(message ?? null);
+            setScreen('start');
+          }}
+          onFinished={(summary) => {
+            setMissionVision(status.visionAvailable);
+            setSnapshot(summary.snapshot);
+            setResult({
+              kind: 'manual',
+              outcome: summary.snapshot?.search?.mode === 'FOUND' ? 'found' : 'not-found',
+              durationMs: summary.durationMs,
+              error: null,
+            });
+            setScreen('result');
+          }}
+        />
+      );
       break;
     case 'photos':
       content = (
@@ -145,7 +224,7 @@ export default function App() {
               setScreen('manual'); // ekran sterowania sam uruchamia sesję z szukaniem
               return;
             }
-            await api.startMission();
+            await startMission();
             missionStarted();
           }}
         />
@@ -160,20 +239,14 @@ export default function App() {
     case 'result':
       content = result ? (
         <Result
+          key={`${result.kind}-${result.outcome}-${result.durationMs}`}
+          kind={result.kind}
           outcome={result.outcome}
           snapshot={snapshot}
           durationMs={result.durationMs}
           error={result.error}
           vision={missionVision}
-          onRetry={async () => {
-            await api.startMission();
-            missionStarted();
-          }}
-          onNewExploration={() => {
-            setPhotosFor('mission');
-            setScreen('photos');
-          }}
-          onHome={() => setScreen('start')}
+          actions={resultActions(result)}
         />
       ) : null;
       break;

@@ -53,7 +53,7 @@ from .cell_constants import (
 from .frontiers import frontier_goal_candidates_explore
 from .grid_update import update_map_from_observation
 from .odm_loader import load_obstacle_distance_map
-from .params import ExplorationParams
+from .params import ExplorationParams, rot_for_speed
 from .search_goals import GoalChoice, GoalSearchConfig, choose_goal, path_costs
 from .search_mode import FOUND, VERIFY, ModeUpdate, SearchModeMachine
 from .planner import (
@@ -239,6 +239,9 @@ class ExplorationEngine:
         self._camera_preview: Optional[CameraPreview] = None
         self._search_info: Optional[dict] = None  # tryb przeszukiwania do snapshotu (goal_strategy="belief")
         self._capture: Optional[MissionCapture] = None  # zrzut kamer na koniec misji (ekran wyniku)
+        # Prędkość ze suwaka w aplikacji (set_speed) — pętla czyta ją przy każdej komendzie ruchu.
+        self._v_max = params.v_max
+        self._v_rot_max = params.v_rot_max
         # control="manual": komendy z aplikacji (zegar = time silnika, więc działa też w symulatorze).
         self._manual: Optional[ManualCommand] = (
             ManualCommand(ManualParams(), clock=lambda: time.monotonic()) if params.control == "manual" else None
@@ -253,6 +256,23 @@ class ExplorationEngine:
     def status(self) -> str:
         with self._lock:
             return self._status
+
+    @property
+    def speed(self) -> float:
+        """Bieżąca max prędkość liniowa [m/s]."""
+        with self._lock:
+            return self._v_max
+
+    def set_speed(self, v_max: float) -> None:
+        """Zmiana max prędkości w trakcie misji; obrót skaluje się proporcjonalnie (rot_for_speed)."""
+        with self._lock:
+            self._v_max = v_max
+            self._v_rot_max = rot_for_speed(v_max)
+        LOGGER.info("Prędkość misji: %.2f m/s.", v_max)
+
+    def _speed_limits(self) -> tuple[float, float]:
+        with self._lock:
+            return self._v_max, self._v_rot_max
 
     @property
     def iteration(self) -> int:
@@ -774,7 +794,8 @@ class ExplorationEngine:
                         now = time.monotonic()
                         if abs(yaw_error) > LOOK_YAW_TOLERANCE_RAD and not params.dry_run:  # dry-run się nie obraca
                             look_until = None
-                            v_rot = max(-params.v_rot_max, min(params.v_rot_max, params.k_rot * yaw_error))
+                            v_rot_max = self._speed_limits()[1]
+                            v_rot = max(-v_rot_max, min(v_rot_max, params.k_rot * yaw_error))
                             send_velocity_body(command_client, 0.0, 0.0, v_rot)
                         elif look_until is None:
                             look_until = now + search_mode.config.dwell_s
@@ -939,13 +960,14 @@ class ExplorationEngine:
                         current_path, origin_xy, params.half_extent, params.resolution
                     )
                     sub = _pick_subgoal(path_world, body_xy, params.lookahead)
+                    v_max, v_rot_max = self._speed_limits()
                     vx, vy, v_rot = velocity_toward_goal(
                         body_xy,
                         yaw,
                         sub,
-                        params.v_max,
+                        v_max,
                         params.k_rot,
-                        params.v_rot_max,
+                        v_rot_max,
                     )
                     vx, vy, v_rot = avoid_blind_sectors(vx, vy, v_rot, params.blind_cameras)
 
