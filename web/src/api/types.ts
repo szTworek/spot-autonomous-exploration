@@ -141,8 +141,9 @@ export interface Api {
   stopManual(): Promise<void>;
   openManual(listener: (event: ManualEvent) => void): ManualLink;
 
-  /** Ostatnia klatka podglądu kamery na żywo (JPEG, odpytywać — useLiveFrame) albo null (mock). */
-  cameraUrl(source: CameraSource): string | null;
+  /** Podgląd kamery na żywo (useLiveFrame): listener dostaje każdą nową klatkę JPEG, a null, gdy podgląd
+   *  zniknął (koniec sesji). Wszystkie kamery idą jednym WebSocketem. Zwraca rezygnację. Mock nic nie wysyła. */
+  subscribeCamera(source: CameraSource, listener: (frame: Blob | null) => void): () => void;
   /** Ostatnie zdjęcie kamery z mapą cieplną P(obiekt) (odświeżać co ~1 s) albo null (mock). */
   cameraProbabilityUrl(source: CameraSource): string | null;
   /** Mapa P(obiekt) komórek (PNG z backendu, odświeżać) albo null (mock). */

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { api } from '../api';
+import type { CameraSource } from '../api/types';
 import { Placeholder } from './ui';
 
 /** Adres obrazu z backendu odświeżany co `intervalMs` (np. mapa P(obiekt), zdjęcie z nakładką).
@@ -37,63 +39,35 @@ export function usePolledImage(url: string | null, intervalMs = 1500): string | 
   return src;
 }
 
-const FRAME_RETRY_MS = 3000;
-
-/** Podgląd kamery na żywo: kolejne klatki JPEG z backendu (`url` = .../frame.jpg), co ~periodMs.
- *  Krótkie zapytania zamiast strumienia MJPEG — strumień trzymałby na stałe jedno z 6 połączeń
- *  HTTP/1.1 do serwera i przy 5 kamerach na ekranie zagłodziłby inne obrazy (P(obiekt), mapa).
- *  Zwraca adres blob ostatniej klatki; null = brak podglądu (backend 404 — ponawia co 3 s). */
-export function useLiveFrame(url: string | null, periodMs = 150): string | null {
+/** Podgląd kamery na żywo: klatki JPEG wypychane przez backend (api.subscribeCamera — jeden WebSocket
+ *  na wszystkie kamery), wyświetlane zaraz po pobraniu z robota. Nie odpytujemy frame.jpg ani nie
+ *  trzymamy strumienia MJPEG na kamerę — taki strumień zajmowałby jedno z 6 połączeń HTTP/1.1 do
+ *  serwera i przy 5 kamerach na ekranie zagłodziłby inne obrazy (P(obiekt), mapa).
+ *  source null = wyłączony. Zwraca adres blob ostatniej klatki; null = jeszcze nic albo podgląd
+ *  zniknął (koniec sesji) — wtedy placeholder do następnej klatki. */
+export function useLiveFrame(source: CameraSource | null): string | null {
   const [src, setSrc] = useState<string | null>(null);
 
   useEffect(() => {
     setSrc(null);
-    if (!url) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let seq: string | null = null;
+    if (!source) return;
     // Adres wyświetlanej klatki i poprzedniej (zwalniana dopiero przy następnej — <img> mógł jej
     // jeszcze nie podmienić).
     const shown: string[] = [];
-    const controller = new AbortController();
-
-    const show = (blob: Blob) => {
+    const unsubscribe = api.subscribeCamera(source, (blob) => {
+      if (!blob) {
+        setSrc(null);
+        return;
+      }
       shown.push(URL.createObjectURL(blob));
       while (shown.length > 2) URL.revokeObjectURL(shown.shift()!);
       setSrc(shown[shown.length - 1]);
-    };
-
-    const tick = async () => {
-      let delay = periodMs;
-      try {
-        const query = seq ? `${url.includes('?') ? '&' : '?'}after=${seq}` : '';
-        const response = await fetch(url + query, { cache: 'no-store', signal: controller.signal });
-        if (response.status === 200) {
-          seq = response.headers.get('X-Frame-Seq');
-          const blob = await response.blob();
-          if (cancelled) return;
-          show(blob);
-        } else if (response.status !== 204) {
-          // Brak podglądu (sesja jeszcze nie wystartowała albo już się skończyła) — bez starej klatki.
-          seq = null;
-          setSrc(null);
-          delay = FRAME_RETRY_MS;
-        }
-      } catch {
-        if (cancelled) return;
-        delay = FRAME_RETRY_MS;
-      }
-      if (!cancelled) timer = setTimeout(tick, delay);
-    };
-    tick();
-
+    });
     return () => {
-      cancelled = true;
-      controller.abort();
-      if (timer) clearTimeout(timer);
+      unsubscribe();
       shown.forEach((u) => URL.revokeObjectURL(u));
     };
-  }, [url, periodMs]);
+  }, [source]);
 
   return src;
 }

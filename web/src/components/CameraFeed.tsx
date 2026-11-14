@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { api } from '../api';
 import { useLiveFrame, usePolledImage } from './LiveImage';
 import { CAMERAS } from './ui';
 import type { CameraSource } from '../api/types';
@@ -30,7 +29,7 @@ export function CameraFeed({
   onSelect?: () => void;
 }) {
   const live = src === undefined;
-  const frame = useLiveFrame(live && active && !blind ? api.cameraUrl(source) : null);
+  const frame = useLiveFrame(live && active && !blind ? source : null);
   // Zepsuty obraz z `src` (np. zrzut, którego już nie ma) — placeholder do zmiany adresu.
   const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
 

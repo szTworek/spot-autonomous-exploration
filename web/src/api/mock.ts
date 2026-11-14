@@ -391,8 +391,8 @@ export class MockApi implements Api {
     this.manualListeners.forEach((listener) => listener({ type: 'status', state }));
   }
 
-  cameraUrl(): null {
-    return null;
+  subscribeCamera(): () => void {
+    return () => {};
   }
 
   cameraProbabilityUrl(): null {

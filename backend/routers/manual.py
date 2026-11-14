@@ -10,7 +10,7 @@ GET  /manual/status  -> stan sesji
 WS   /manual/control -> aplikacja wysyła {"type": "velocity", "vx", "vy", "rot"} (każde w [-1, 1],
                         vx = przód, vy = w lewo, rot = obrót w lewo), ~10 razy/s, póki trzyma sterowanie;
                         serwer odsyła {"type": "status", ...} przy każdej zmianie i co sekundę.
-Kamery: te same endpointy co w eksploracji, /exploration/camera/{source}/frame.jpg (aplikacja)
+Kamery: te same endpointy co w eksploracji, WS /exploration/camera/stream (aplikacja)
 i /exploration/camera/{source}/live.mjpg (panel /debug).
 """
 

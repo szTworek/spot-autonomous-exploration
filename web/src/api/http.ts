@@ -109,6 +109,110 @@ function wsUrl(path: string): string {
 
 const enc = encodeURIComponent;
 
+/** Ile WebSocket podglądu kamer zostaje otwarty bez subskrybentów [ms] — przełączenie widoku
+ *  (odmontowanie i zamontowanie kafelków) nie zrywa wtedy połączenia. */
+const CAMERA_IDLE_CLOSE_MS = 2000;
+
+/** WebSocket /exploration/camera/stream: klatki wszystkich subskrybowanych kamer jednym połączeniem
+ *  (protokół w backend/routers/camera.py). Otwierany przy pierwszym subskrybencie, ponawiany po zerwaniu.
+ *  Ostatnia klatka kamery jest trzymana, żeby nowy subskrybent (powiększenie, przełączony widok) od razu
+ *  miał obraz; czyszczona, gdy połączenie zamyka się z braku subskrybentów. */
+class CameraStream {
+  private listeners = new Map<string, Set<(frame: Blob | null) => void>>();
+  private latest = new Map<string, Blob>();
+  private socket: WebSocket | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private attempt = 0;
+
+  subscribe(source: string, listener: (frame: Blob | null) => void): () => void {
+    let set = this.listeners.get(source);
+    const added = !set;
+    if (!set) {
+      set = new Set();
+      this.listeners.set(source, set);
+    }
+    set.add(listener);
+    const cached = this.latest.get(source);
+    if (cached) listener(cached);
+
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (this.socket === null && this.reconnectTimer === null) this.open();
+    else if (added) this.sendSubscription();
+
+    return () => {
+      const current = this.listeners.get(source);
+      if (!current?.delete(listener) || current.size > 0) return;
+      // Ostatnia klatka zostaje (do shutdown): przełączenie widoku montuje kafelek od nowa i ma od razu obraz.
+      this.listeners.delete(source);
+      this.sendSubscription();
+      if (this.listeners.size === 0) this.idleTimer = setTimeout(() => this.shutdown(), CAMERA_IDLE_CLOSE_MS);
+    };
+  }
+
+  private emit(source: string, frame: Blob | null) {
+    if (frame) this.latest.set(source, frame);
+    else this.latest.delete(source);
+    this.listeners.get(source)?.forEach((listener) => listener(frame));
+  }
+
+  private sendSubscription() {
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ type: 'subscribe', sources: [...this.listeners.keys()] }));
+    }
+  }
+
+  private shutdown() {
+    this.idleTimer = null;
+    if (this.listeners.size > 0) return;
+    this.latest.clear();
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    const socket = this.socket;
+    this.socket = null;
+    socket?.close();
+  }
+
+  private open() {
+    this.reconnectTimer = null;
+    const socket = new WebSocket(wsUrl('/exploration/camera/stream'));
+    socket.binaryType = 'arraybuffer';
+    this.socket = socket;
+    socket.onopen = () => {
+      this.attempt = 0;
+      this.sendSubscription();
+    };
+    socket.onmessage = (message) => {
+      if (message.data instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(message.data);
+        if (bytes.length < 2) return;
+        const n = bytes[0];
+        const source = new TextDecoder().decode(bytes.subarray(1, 1 + n));
+        this.emit(source, new Blob([bytes.subarray(1 + n)], { type: 'image/jpeg' }));
+        return;
+      }
+      try {
+        const data = JSON.parse(message.data);
+        if (data.type === 'lost' && typeof data.source === 'string') this.emit(data.source, null);
+      } catch {
+        // pomijamy uszkodzoną wiadomość
+      }
+    };
+    socket.onclose = () => {
+      if (this.socket !== socket) return; // zamknięty celowo (shutdown) albo już zastąpiony
+      this.socket = null;
+      if (this.listeners.size === 0) return;
+      // Ostatnia klatka zostaje na ekranie (LiveCam pokazuje jej wiek), aż połączenie wróci.
+      const delay = Math.min(3000, 300 * 2 ** this.attempt);
+      this.attempt += 1;
+      this.reconnectTimer = setTimeout(() => this.open(), delay);
+    };
+  }
+}
+
 /** WebSocket /manual/control z ponownym łączeniem. Komendy wysłane bez połączenia przepadają —
  *  i dobrze: backend bez komend zatrzymuje robota (deadman). */
 class HttpManualLink implements ManualLink {
@@ -162,6 +266,7 @@ class HttpManualLink implements ManualLink {
 export class HttpApi implements Api {
   readonly mode = 'prod' as const;
 
+  private cameras = new CameraStream();
   private listeners = new Set<(event: StreamEvent) => void>();
   private socket: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -257,8 +362,8 @@ export class HttpApi implements Api {
     return { found: Boolean(data.found), objectCamera: data.object_camera ?? null, images, probabilityImages };
   }
 
-  cameraUrl(source: CameraSource): string {
-    return `${BASE}/exploration/camera/${source}/frame.jpg`;
+  subscribeCamera(source: CameraSource, listener: (frame: Blob | null) => void): () => void {
+    return this.cameras.subscribe(source, listener);
   }
 
   cameraProbabilityUrl(source: CameraSource): string {
