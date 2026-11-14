@@ -5,29 +5,32 @@ import { MISSION_SPEED, type Snapshot, type StatusInfo } from '../api/types';
 import {
   Banner,
   Chip,
+  CamGrid,
+  Column,
   ConsoleBar,
-  ConsoleBody,
+  LayerSwitch,
   LiveCam,
   MISSION_SPEED_KEY,
+  MapSwitch,
   MapView,
-  Panel,
   ProbCam,
   ProbMapView,
-  Segmented,
   SpeedSlider,
+  SplitBody,
   StopButton,
   Tele,
   VIEW_CAMERAS,
   VIEW_META,
   ViewTile,
+  Zone,
   isCamView,
   useConsoleKeys,
   useNow,
   useStoredNumber,
   useViewSlots,
   viewToward,
+  type CamView,
   type Tone,
-  type ViewKey,
 } from '../components/Console';
 import { CAMERAS } from '../components/ui';
 import { formatDuration, formatMeters, polylineLength } from '../lib/grid';
@@ -57,7 +60,10 @@ function phase(status: StatusInfo, snapshot: Snapshot | null): { label: string; 
 const camLabel = (source: string) => CAMERAS.find((c) => c.source === source)!.label;
 
 export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) {
-  const { main, slots, select } = useViewSlots('map', vision ? ['front', 'left', 'right', 'back', 'prob'] : ['front', 'left', 'right', 'back']);
+  // Dwie strefy: mapy (lewa połowa, przełącznik mapa / prawdopodobieństwo) i kamery (prawa połowa,
+  // duża kamera + Lewa · Tył · Prawa). Zamiana widoków działa tylko w obrębie strefy.
+  const { main: bigCam, slots: smallCams, select: selectCam } = useViewSlots('front', ['left', 'back', 'right']);
+  const [mapView, setMapView] = useState<'map' | 'prob'>('map');
   const [layer, setLayer] = useState<'photo' | 'prob'>('photo');
   const [speed, setSpeed] = useStoredNumber(MISSION_SPEED_KEY, MISSION_SPEED.initial, MISSION_SPEED.min, MISSION_SPEED.max);
   const [stopping, setStopping] = useState(false);
@@ -104,7 +110,10 @@ export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) 
 
   useConsoleKeys({
     onStop: stop,
-    onView: select,
+    onView: (view) => {
+      if (view === 'map' || (view === 'prob' && vision)) setMapView(view);
+      else if (isCamView(view)) selectCam(view);
+    },
     onSpeed: step,
     onLayer: vision ? () => setLayer((l) => (l === 'photo' ? 'prob' : 'photo')) : undefined,
   });
@@ -116,9 +125,7 @@ export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) 
   const elapsed = startedAt ? now - startedAt : 0;
   const travelled = snapshot ? polylineLength(snapshot.trajectory) : 0;
 
-  function content(view: ViewKey, isMain: boolean) {
-    if (view === 'map') return <MapView snapshot={snapshot} variant="live" legend={isMain} />;
-    if (view === 'prob') return <ProbMapView />;
+  function cams(view: CamView, isMain: boolean) {
     return VIEW_CAMERAS[view].map((source) =>
       isMain && vision && layer === 'prob' ? (
         <ProbCam key={`p-${source}`} source={source} label={camLabel(source)} active={status.running} />
@@ -136,15 +143,15 @@ export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) 
           P = {search.probability.toFixed(2)}
           {suspectView ? ` · kamera ${VIEW_META[suspectView].name}` : ''} · robot podjeżdża, żeby sprawdzić
         </span>
-        {suspectView && suspectView !== main ? (
-          <button type="button" onClick={() => select(suspectView)}>
+        {suspectView && suspectView !== bigCam ? (
+          <button type="button" onClick={() => selectCam(suspectView)}>
             Pokaż {VIEW_META[suspectView].name} · {VIEW_META[suspectView].key}
           </button>
         ) : null}
       </div>
     ) : null;
 
-  const areas = vision ? '"s0 s0" "s1 s2" "s3 s4"' : '"s0 s0" "s1 s2" "s3 status"';
+  const message = snapshot?.message ?? status.message;
 
   return (
     <div className="console">
@@ -183,55 +190,36 @@ export function Mission({ status, snapshot, startedAt, linkUp, vision }: Props) 
       {speedError ? <Banner tone="warn">{speedError}</Banner> : null}
       {status.blindCameras.length ? <Banner tone="warn">Tryb awaryjny: niesprawne kamery {status.blindCameras.join(', ')}</Banner> : null}
 
-      <ConsoleBody
-        areas={areas}
-        rows="1.15fr 1fr 1fr"
-        main={
-          <ViewTile
-            view={main}
-            main
-            tone={suspectView === main ? 'verify' : undefined}
-            tools={
-              vision && isCamView(main) ? (
-                <Segmented
-                  value={layer}
-                  options={[
-                    { value: 'photo', label: 'Obraz' },
-                    { value: 'prob', label: 'Prawdopodobieństwo' },
-                  ]}
-                  onChange={setLayer}
-                />
-              ) : null
-            }
-            overlay={alert}
-          >
-            {content(main, true)}
-          </ViewTile>
-        }
-      >
-        {slots.map((view, i) => (
-          <ViewTile key={view} view={view} area={`s${i}`} tone={suspectView === view ? 'verify' : undefined} onSelect={() => select(view)}>
-            {content(view, false)}
-          </ViewTile>
-        ))}
-        {!vision ? (
-          <Panel area="status" title="Stan misji">
-            <dl className="ckv">
-              <dt>Faza</dt>
-              <dd>{label.toLowerCase()}</dd>
-              <dt>Iteracja</dt>
-              <dd>{snapshot?.iteration ?? status.iteration}</dd>
-              <dt>Czas</dt>
-              <dd>{formatDuration(elapsed)}</dd>
-              <dt>Trasa</dt>
-              <dd>{formatMeters(travelled)}</dd>
-              <dt>Prędkość maks.</dt>
-              <dd>{speed.toFixed(2)} m/s</dd>
-            </dl>
-            {snapshot?.message ?? status.message ? <p className="cmsg">{snapshot?.message ?? status.message}</p> : null}
-          </Panel>
-        ) : null}
-      </ConsoleBody>
+      <SplitBody>
+        <Column>
+          <Zone kind="maps" title="Mapy" hint={vision ? 'mapa lub prawdopodobieństwo' : message} keys={vision ? '5 · 6' : '5'}>
+            <ViewTile view={mapView} main tools={vision ? <MapSwitch value={mapView} onChange={setMapView} /> : null} overlay={alert}>
+              {mapView === 'map' ? <MapView snapshot={snapshot} variant="live" legend /> : <ProbMapView />}
+            </ViewTile>
+          </Zone>
+        </Column>
+        <Column>
+          <Zone kind="cams" title="Kamery" hint="przód u góry, tył na dole" keys="1–4">
+            <CamGrid
+              big={
+                <ViewTile
+                  view={bigCam}
+                  main
+                  tone={suspectView === bigCam ? 'verify' : undefined}
+                  tools={vision ? <LayerSwitch value={layer} onChange={setLayer} /> : null}
+                >
+                  {cams(bigCam as CamView, true)}
+                </ViewTile>
+              }
+              small={smallCams.map((view) => (
+                <ViewTile key={view} view={view} tone={suspectView === view ? 'verify' : undefined} onSelect={() => selectCam(view)}>
+                  {cams(view as CamView, false)}
+                </ViewTile>
+              ))}
+            />
+          </Zone>
+        </Column>
+      </SplitBody>
     </div>
   );
 }

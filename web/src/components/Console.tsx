@@ -263,27 +263,90 @@ export function Banner({ tone, children }: { tone: 'err' | 'warn' | 'found'; chi
 
 // ---------- układ ----------
 
-/** Lewa połowa: duży widok; prawa: siatka kafelków (areas jak grid-template-areas, rows jak grid-template-rows). */
-export function ConsoleBody({
-  main,
-  areas,
-  rows,
-  cols = '1fr 1fr',
+/** Ekran podzielony na kolumny (domyślnie dwie połowy); w każdej kolumnie strefy i panele jeden pod drugim. */
+export function SplitBody({ cols = '1fr 1fr', children }: { cols?: string; children: ReactNode }) {
+  return (
+    <div className="cbody" style={{ gridTemplateColumns: cols }}>
+      {children}
+    </div>
+  );
+}
+
+export function Column({ children }: { children: ReactNode }) {
+  return <div className="ccol">{children}</div>;
+}
+
+/** Strefa jednego rodzaju widoków — tylko mapy albo tylko kamery. Zamiana widoków działa wewnątrz strefy. */
+export function Zone({
+  kind,
+  title,
+  hint,
+  keys,
+  flex = 1,
   children,
 }: {
-  main: ReactNode;
-  areas: string;
-  rows: string;
-  cols?: string;
+  kind: 'maps' | 'cams';
+  title: string;
+  hint?: ReactNode;
+  keys?: string;
+  flex?: number;
   children: ReactNode;
 }) {
   return (
-    <div className="cbody">
-      {main}
-      <div className="cright" style={{ '--areas': areas, '--rows': rows, '--cols': cols } as CSSProperties}>
-        {children}
-      </div>
+    <section className={`czone czone-${kind}`} style={{ flex }} aria-label={title}>
+      <header className="czone-h">
+        <b>{title}</b>
+        {hint ? <span>{hint}</span> : null}
+        {keys ? <kbd>{keys}</kbd> : null}
+      </header>
+      <div className="czone-body">{children}</div>
+    </section>
+  );
+}
+
+/** Układ strefy kamer: jeden duży widok na całą szerokość, pod nim rząd mniejszych (np. Lewa · Tył · Prawa). */
+export function CamGrid({ big, small }: { big: ReactNode; small: ReactNode[] }) {
+  return (
+    <div className="ccams" style={{ '--n': small.length } as CSSProperties}>
+      {big}
+      {small}
     </div>
+  );
+}
+
+/** Przełącznik warstwy na dużej kamerze: obraz albo mapa cieplna prawdopodobieństwa. */
+export function LayerSwitch({
+  value,
+  onChange,
+  photoLabel = 'Obraz',
+}: {
+  value: 'photo' | 'prob';
+  onChange: (value: 'photo' | 'prob') => void;
+  photoLabel?: string;
+}) {
+  return (
+    <Segmented
+      value={value}
+      options={[
+        { value: 'photo', label: photoLabel },
+        { value: 'prob', label: 'Prawdopodobieństwo' },
+      ]}
+      onChange={onChange}
+    />
+  );
+}
+
+/** Przełącznik strefy map: mapa albo mapa prawdopodobieństwa. */
+export function MapSwitch({ value, onChange }: { value: 'map' | 'prob'; onChange: (value: 'map' | 'prob') => void }) {
+  return (
+    <Segmented
+      value={value}
+      options={[
+        { value: 'map', label: 'Mapa' },
+        { value: 'prob', label: 'Prawdopodobieństwo' },
+      ]}
+      onChange={onChange}
+    />
   );
 }
 
@@ -451,9 +514,9 @@ export function ProbMapView({ intervalMs = 1500 }: { intervalMs?: number }) {
   return <LiveImage url={api.probabilityMapUrl()} label="Prawdopodobieństwo — czekam na dane z kamer" intervalMs={intervalMs} className="cv-fill" alt="Mapa prawdopodobieństwa" />;
 }
 
-export function Panel({ area, title, children }: { area: string; title: string; children: ReactNode }) {
+export function Panel({ title, flex = 1, children }: { title: string; flex?: number; children: ReactNode }) {
   return (
-    <section className="cpanel" style={{ gridArea: area }} aria-label={title}>
+    <section className="cpanel" style={{ flex }} aria-label={title}>
       <span className="cpanel-ttl">{title}</span>
       {children}
     </section>
