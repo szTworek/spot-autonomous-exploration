@@ -3,10 +3,14 @@ import { useEffect, useRef } from 'react';
 import type { Point, Snapshot } from '../api/types';
 import { formatMeters, OCCUPIED, UNKNOWN } from '../lib/grid';
 
+/** Dodatkowy punkt na mapie (odom), np. znane położenie obiektu w nagraniu kalibracji. */
+export type MapMarker = { x: number; y: number; label: string; /** promień okręgu [m], np. ślad obiektu (m = 1) */ radiusM?: number };
+
 type Props = {
   snapshot: Snapshot | null;
   /** live = w trakcie misji (ścieżka i cel), result = podsumowanie (linia start -> przedmiot). */
   variant: 'live' | 'result';
+  markers?: MapMarker[];
 };
 
 const C = {
@@ -19,6 +23,7 @@ const C = {
   verify: '#e08a00',
   found: '#0d8a5c',
   ink: '#151a1f',
+  marker: '#8e3fd1',
 };
 
 const MIN_VIEW_M = 6; // najmniejszy kadr, żeby pierwsza klatka nie była przybliżona do kilku komórek
@@ -52,11 +57,13 @@ function union(a: Bounds | null, b: Bounds | null): Bounds | null {
   return { c0: Math.min(a.c0, b.c0), c1: Math.max(a.c1, b.c1), r0: Math.min(a.r0, b.r0), r1: Math.max(a.r1, b.r1) };
 }
 
-export function MapCanvas({ snapshot, variant }: Props) {
+export function MapCanvas({ snapshot, variant, markers = [] }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const boundsRef = useRef<{ bounds: Bounds | null; iteration: number }>({ bounds: null, iteration: 0 });
   const snapRef = useRef(snapshot);
   snapRef.current = snapshot;
+  const markersRef = useRef(markers);
+  markersRef.current = markers;
 
   const draw = () => {
     const canvas = canvasRef.current;
@@ -101,6 +108,7 @@ export function MapCanvas({ snapshot, variant }: Props) {
     }
     const extra: Point[] = [...s.trajectory];
     if (s.search?.target) extra.push(s.search.target);
+    for (const m of markersRef.current) extra.push([m.x, m.y]);
     for (const [px, py] of extra) {
       x0 = Math.min(x0, px);
       x1 = Math.max(x1, px);
@@ -229,6 +237,45 @@ export function MapCanvas({ snapshot, variant }: Props) {
       g.arc(X(target[0]), Y(target[1]), 6 * dpr, 0, Math.PI * 2);
       g.fill();
       g.stroke();
+    }
+
+    // znane położenie obiektu (kalibracja): okrąg śladu, romb i odległość od robota
+    for (const m of markersRef.current) {
+      const mx = X(m.x);
+      const my = Y(m.y);
+      if (m.radiusM) {
+        g.setLineDash([4 * dpr, 3 * dpr]);
+        g.strokeStyle = C.marker;
+        g.lineWidth = 1.5 * dpr;
+        g.beginPath();
+        g.arc(mx, my, Math.max(4 * dpr, m.radiusM * scale), 0, Math.PI * 2);
+        g.stroke();
+        g.setLineDash([]);
+      }
+      const d = 7 * dpr;
+      g.fillStyle = C.marker;
+      g.strokeStyle = '#fff';
+      g.lineWidth = 2 * dpr;
+      g.beginPath();
+      g.moveTo(mx, my - d);
+      g.lineTo(mx + d, my);
+      g.lineTo(mx, my + d);
+      g.lineTo(mx - d, my);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      const label = s.robot ? `${m.label} · ${formatMeters(Math.hypot(m.x - s.robot.x, m.y - s.robot.y))}` : m.label;
+      g.font = `500 ${11 * dpr}px "IBM Plex Mono", monospace`;
+      const tw = g.measureText(label).width;
+      const lx = mx + d + 4 * dpr;
+      g.fillStyle = C.marker;
+      g.beginPath();
+      g.roundRect(lx, my - 9 * dpr, tw + 10 * dpr, 18 * dpr, 4 * dpr);
+      g.fill();
+      g.fillStyle = '#fff';
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      g.fillText(label, lx + 5 * dpr, my + 0.5 * dpr);
     }
 
     // start

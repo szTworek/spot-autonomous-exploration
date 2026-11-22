@@ -20,6 +20,8 @@ from services.autonomous_exploration.degraded_mode import parse_blind_cameras
 from services.autonomous_exploration.experiment import experiment_runner
 from services.autonomous_exploration.map_render import render_map_png
 from services.autonomous_exploration.params import SPEED_MAX, SPEED_MIN, ExplorationParams, rot_for_speed
+from services.camera_mapping.calibration_log import calibration_recorder
+from services.camera_mapping.projection import GridSpec
 from services.manual_control.manager import manual_manager
 
 LOGGER = logging.getLogger(__name__)
@@ -168,8 +170,19 @@ async def exploration_map(
     worker = manager.get_camera_worker()
     camera_state = worker.get_state() if worker is not None else None
     mark = (mark_row, mark_col) if mark_row is not None and mark_col is not None else None
+    if mark is None:
+        mark = _calibration_object_cell(snapshot)  # nagranie kalibracji z obiektem: obiekt na mapie
     png = await run_in_threadpool(render_map_png, snapshot, camera_state, layer, crop, mark)
     return Response(png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+def _calibration_object_cell(snapshot) -> Optional[tuple[int, int]]:
+    xy = calibration_recorder.object_xy()
+    if xy is None:
+        return None
+    grid = GridSpec(snapshot.origin_xy[0], snapshot.origin_xy[1], snapshot.half_extent, snapshot.resolution)
+    row, col, inside = grid.xy_to_rowcol(xy[0], xy[1])
+    return (int(row), int(col)) if bool(inside) else None
 
 
 @router.websocket("/stream")
