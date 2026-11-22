@@ -32,6 +32,7 @@ import {
   type Tone,
 } from '../components/Console';
 import { Joystick, type Stick } from '../components/Joystick';
+import type { MapMarker } from '../components/MapCanvas';
 import { CAMERAS } from '../components/ui';
 import { formatDuration } from '../lib/grid';
 
@@ -93,10 +94,13 @@ export function Manual({
   onExit,
   onFinished,
   aside = null,
+  mapMarkers,
 }: {
   search: boolean;
   /** Dodatkowy panel w prawej kolumnie nad sterowaniem (np. stan nagrania kalibracji). */
   aside?: ReactNode;
+  /** Dodatkowe punkty na mapie (np. znane położenie obiektu w nagraniu kalibracji). */
+  mapMarkers?: MapMarker[];
   /** Powrót na ekran startowy; notice = krótki komunikat (np. czas zakończonej sesji). */
   onExit: (notice?: string) => void;
   onFinished: (summary: ManualSummary) => void;
@@ -337,7 +341,7 @@ export function Manual({
           {search ? (
             <Zone kind="maps" title="Mapy" hint="mapa, prawdopodobieństwo lub obie" keys="5 · 6 · 7" flex={1.5}>
               <ViewTile view={mapView} main tools={<MapSwitch value={mapView} onChange={setMapView} />}>
-                <MapZoneView view={mapView} snapshot={snapshot} variant="live" />
+                <MapZoneView view={mapView} snapshot={snapshot} variant="live" markers={mapMarkers} />
               </ViewTile>
             </Zone>
           ) : null}

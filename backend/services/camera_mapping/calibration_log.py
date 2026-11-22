@@ -250,6 +250,12 @@ class CalibrationRecorder:
             LOGGER.info("Kalibracja %s: koniec, %d wierszy z %d cykli.", self._id, self._stats.rows, self._stats.cycles)
         return self.get_state()
 
+    def object_xy(self) -> Optional[tuple[float, float]]:
+        """Pozycja obiektu bieżącego nagrania w odom (do zaznaczenia na mapach) albo None."""
+        if self._writer is None or self._object_xy is None:
+            return None
+        return float(self._object_xy[0, 0]), float(self._object_xy[0, 1])
+
     def get_state(self) -> dict:
         with self._lock:
             active = self._writer is not None

@@ -10,12 +10,15 @@ import type {
   StatusInfo,
 } from '../api/types';
 import { Banner, Chip, Column, ConsoleBar, Panel, Segmented, SplitBody } from '../components/Console';
+import type { MapMarker } from '../components/MapCanvas';
 import { formatDuration } from '../lib/grid';
 import { Manual } from './Manual';
 import './experiments.css';
 import './calibration.css';
 
 const POLL_MS = 1000;
+/** Promień śladu obiektu na siatce [m] — jak object_radius_m w backendzie (komórki z m = 1). */
+const OBJECT_RADIUS_M = 0.15;
 /** Bez cyklu kamer dłużej niż tyle sekund = dane nie płyną (robot nie wstał, kamery stoją). */
 const STALE_S = 5;
 /** Orientacyjne progi liczby spojrzeń w koszu: tło (P_fa ~ 1e-5, skorelowane klatki) i obiekt (P_d). */
@@ -268,7 +271,10 @@ export function Calibration({ linkUp, status, onBack }: { linkUp: boolean; statu
   }
 
   if (phase === 'driving') {
-    return <Manual search aside={<LivePanel cal={cal} />} onExit={finishDriving} onFinished={finishDriving} />;
+    const markers: MapMarker[] = (cal?.object?.xy ?? []).map(([x, y]) => ({ x, y, label: 'obiekt', radiusM: OBJECT_RADIUS_M }));
+    return (
+      <Manual search aside={<LivePanel cal={cal} />} mapMarkers={markers} onExit={finishDriving} onFinished={finishDriving} />
+    );
   }
 
   const last = cal?.last;

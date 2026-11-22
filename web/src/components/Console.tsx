@@ -8,7 +8,7 @@ import type { CameraSource, Snapshot } from '../api/types';
 import { FREE } from '../lib/grid';
 import { CameraFeed } from './CameraFeed';
 import { LiveImage, useLiveFrame, usePolledImage } from './LiveImage';
-import { MapCanvas } from './MapCanvas';
+import { MapCanvas, type MapMarker } from './MapCanvas';
 import { Spinner } from './ui';
 
 export type ViewKey = 'front' | 'left' | 'right' | 'back' | 'map' | 'prob' | 'both';
@@ -485,11 +485,21 @@ export function StillCam({
   );
 }
 
-export function MapView({ snapshot, variant, legend }: { snapshot: Snapshot | null; variant: 'live' | 'result'; legend?: boolean }) {
+export function MapView({
+  snapshot,
+  variant,
+  legend,
+  markers,
+}: {
+  snapshot: Snapshot | null;
+  variant: 'live' | 'result';
+  legend?: boolean;
+  markers?: MapMarker[];
+}) {
   return (
     <>
       <div className="cv-map">
-        <MapCanvas snapshot={snapshot} variant={variant} />
+        <MapCanvas snapshot={snapshot} variant={variant} markers={markers} />
       </div>
       {legend ? (
         <span className="cv-legend">
@@ -526,19 +536,22 @@ export function MapZoneView({
   snapshot,
   variant,
   intervalMs,
+  markers,
 }: {
   view: MapViewKey;
   snapshot: Snapshot | null;
   variant: 'live' | 'result';
   intervalMs?: number;
+  /** Dodatkowe punkty na mapie SLAM (mapa prawdopodobieństwa to PNG z backendu — zaznacza je sam). */
+  markers?: MapMarker[];
 }) {
-  if (view === 'map') return <MapView snapshot={snapshot} variant={variant} legend />;
+  if (view === 'map') return <MapView snapshot={snapshot} variant={variant} legend markers={markers} />;
   if (view === 'prob') return <ProbMapView intervalMs={intervalMs} />;
   return (
     <div className="cv-both">
       <div className="cv-both-in">
         <div className="cv-half">
-          <MapView snapshot={snapshot} variant={variant} legend />
+          <MapView snapshot={snapshot} variant={variant} legend markers={markers} />
         </div>
         <div className="cv-half">
           <ProbMapView intervalMs={intervalMs} />
