@@ -8,6 +8,10 @@ reports where it is.
 
 *Left: the robot in the lab. Right: the operator console (occupancy map, probability map, five body cameras). Sped up 6×.*
 
+Full run in real time:
+
+https://github.com/user-attachments/assets/8bab26de-493c-4ee5-bcbf-1619d50e0978
+
 ## How it works
 
 - **Object model from a few photos.** 5–10 reference photos, masks proposed automatically (SAM),
