@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     # --- Streaming live mapy (WebSocket) ---
     stream_rate_hz: float = 5.0
 
-    # --- CORS (frontend mobile) ---
+    # --- CORS (aplikacja web) ---
     cors_origins: str = "*"
 
     @property

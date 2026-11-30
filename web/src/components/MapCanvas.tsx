@@ -131,7 +131,7 @@ export function MapCanvas({ snapshot, variant, markers = [] }: Props) {
     const ox = (W - (x1 - x0) * scale) / 2;
     const oy = (H - (y1 - y0) * scale) / 2;
     const X = (x: number) => ox + (x - x0) * scale;
-    const Y = (y: number) => oy + (y1 - y) * scale; // +y w górę, jak w aplikacji Expo i /map.png
+    const Y = (y: number) => oy + (y1 - y) * scale; // +y w górę, jak w /map.png
 
     // komórki w kadrze
     const c0 = Math.max(0, Math.floor((x0 - minX) / res));

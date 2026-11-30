@@ -1,7 +1,7 @@
 """Obrazy debugowe (PNG): widok z góry siatki z warstwą z kamer i nakładki na zdjęcia.
 
 Widok z góry ma tę samą orientację (+y w górę, wiersze odwrócone) i paletę co mapa w aplikacji
-(mobile/lib/decode-snapshot.ts), więc oba obrazy da się porównać 1:1.
+(web/src/components/MapCanvas.tsx), więc oba obrazy da się porównać 1:1.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ CAMERA_COLOURS = {
     "back": (200, 60, 220),
 }
 MARK_COLOUR = (255, 0, 255)
-# Jak w mobile/components/exploration-map.tsx.
+# Jak w web/src/components/MapCanvas.tsx.
 TRAJECTORY_COLOUR = (6, 182, 212)
 PATH_COLOUR = (239, 68, 68)
 GOAL_COLOUR = (253, 224, 71)
