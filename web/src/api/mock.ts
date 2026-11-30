@@ -5,7 +5,7 @@
  * - zdjęcia i maski: w pamięci przeglądarki; zdjęcia demo (public/mock/demo, z notebooka Colab) dostają
  *   prawdziwe maski SAM rozpoznane po rozmiarze pliku, inne — prostą segmentację po kolorze (lib/segment.ts),
  * - zrzut kamer na koniec misji: przy znalezieniu zdjęcie przedmiotu = public/mock/demo/found.jpg (mapa
- *   cieplna modelu Alberta), jeśli jest; pozostałe kamery = placeholdery,
+ *   cieplna modelu obiektu), jeśli jest; pozostałe kamery = placeholdery,
  * - połączenie, budowa modelu: tylko opóźnienia, jak w prawdziwym backendzie,
  * - tryb manualny: udawane wstawanie, komendy odbijane w stanie (kamery = placeholdery); z szukaniem
  *   przedmiotu robot jeździ po mapie z nagrania misji (ściany blokują), mapa odkrywa się wokół niego,

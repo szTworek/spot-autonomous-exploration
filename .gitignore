@@ -18,11 +18,14 @@ spot_camera_check/
 # --- IDE ---
 .idea/
 
+# --- Build ---
+*.tsbuildinfo
+
 # --- OS ---
 .DS_Store
 Thumbs.db
 
-# --- Modele (artefakty budowane w prob_map_poc) ---
+# --- Modele obiektu (budowane w aplikacji, /object-model) ---
 backend/models/*.pkl
 
 # --- Zdjęcia referencyjne obiektu (/object-model) ---

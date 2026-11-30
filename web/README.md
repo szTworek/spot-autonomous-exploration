@@ -1,7 +1,7 @@
 # Spot — aplikacja webowa
 
 Poszukiwanie przedmiotu Spotem: połączenie z robotem → zdjęcia przedmiotu (maski) → eksploracja na żywo → wynik.
-Jedna aplikacja na telefon i komputer (Vite + React + TypeScript). Expo (`mobile/`) zostaje bez zmian.
+Jedna aplikacja na telefon i komputer (Vite + React + TypeScript).
 
 ## Uruchomienie
 
@@ -33,7 +33,7 @@ W mocku tempo misji można przyspieszyć parametrem adresu, np. `http://localhos
 | Mapa, trasa, cel, Weryfikacja, wynik | `/exploration/stream` | nagranie prawdziwego `ExplorationEngine` na symulowanym Spocie |
 | Kamery | podgląd na żywo (klatki JPEG odpytywane co ~150 ms), kliknięcie = powiększenie w oknie | placeholdery (też w oknie) |
 | Tryb manualny (joystick / WASD) | `POST /manual/start`, komendy przez `WS /manual/control` | udawane wstawanie, prędkość tylko w telemetrii, kamery = placeholdery |
-| Zrzut kamer na ekranie wyniku | `GET /exploration/capture` — wszystkie kamery z chwili FOUND (kamera z przedmiotem: okrąg wokół niego) albo z końca misji | zdjęcie przedmiotu = `public/mock/demo/found.jpg` (mapa cieplna modelu Alberta z Colaba), reszta placeholdery |
+| Zrzut kamer na ekranie wyniku | `GET /exploration/capture` — wszystkie kamery z chwili FOUND (kamera z przedmiotem: okrąg wokół niego) albo z końca misji | zdjęcie przedmiotu = `public/mock/demo/found.jpg` (mapa cieplna modelu obiektu z Colaba), reszta placeholdery |
 | Prawdopodobieństwo (tylko z backendem `VISION=on`) | mapa `map.png?layer=probability`, zdjęcia `overlay.png?mode=probability`, zrzut `capture/{kamera}.jpg?layer=probability` — wymaga backendu z `VISION=on` | placeholdery (zdjęcie przedmiotu = `found.jpg`) |
 
 Mapa jest rysowana tym samym kodem w obu trybach, z tych samych pól strumienia.
@@ -68,7 +68,7 @@ Tryb manualny i misja poszukiwania wykluczają się (oba biorą lease robota).
 
 Uruchamiane z katalogu `Inzynierka-app` interpreterem backendu.
 
-**Nagranie mocka z symulacji** — prawdziwy silnik eksploracji (`goal_strategy=belief`, moduły Alberta) na
+**Nagranie mocka z symulacji** — prawdziwy silnik eksploracji (`goal_strategy=belief`) na
 symulowanym Spocie: mieszkanie 10 × 7 m (korytarz i 4 pokoje, układ jak w notebooku
 `poc_ml/frontier_probability_tradeoff_poc.ipynb`), Local Grid 128 × 128 × 3 cm, pięć kamer, detektor-atrapa
 z obiektem i wabikiem. Ziarno 1: po ~50 s Spot zauważa przedmiot, weryfikuje go ~13 s i kończy misję po ~1 min.
@@ -86,7 +86,7 @@ backend\venv\Scripts\python.exe web\tools\record_stream.py --backend ws://localh
 
 ## Zdjęcia do demo (Colab)
 
-Prawdziwe maski i mapa cieplna P(obiekt) z modelu Alberta (`backend/services/object_probability`, bez zmian),
+Prawdziwe maski i mapa cieplna P(obiekt) z modelu obiektu (`backend/services/object_probability`, bez zmian),
 liczone na darmowym GPU w Colabie.
 
 1. Dwa foldery ze zdjęciami z telefonu (wysokość ~0,5 m, obiektyw 0,5×):

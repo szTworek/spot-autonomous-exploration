@@ -1,4 +1,4 @@
-"""Tryby przeszukiwania: EXPLORE -> VERIFY -> FOUND (VLFM, ApexNav, OneMap — PROBABILITY_SEARCH_PLAN.md, faza 4).
+"""Tryby przeszukiwania: EXPLORE -> VERIFY -> FOUND (VLFM, ApexNav, OneMap).
 
 EXPLORE: cel z search_goals.choose_goal.
 VERIFY:  jest klaster komórek z P_cell >= tau_suspect -> podjedź na 0.6-2.0 m (linia widzenia, za każdym

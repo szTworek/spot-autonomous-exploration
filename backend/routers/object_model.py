@@ -2,7 +2,7 @@
 
 Zdjęcia referencyjne (wgrane albo zrobione kamerą Spota) -> automatyczne propozycje masek ->
 poprawki kliknięciami (SAM) -> budowa modelu -> podmiana modelu w działającym wątku kamer.
-Odpowiednik prob_map_poc/app.py; logika jest w services/object_probability/workbench.py.
+Logika jest w services/object_probability/workbench.py.
 """
 
 from __future__ import annotations

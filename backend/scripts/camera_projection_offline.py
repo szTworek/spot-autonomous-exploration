@@ -58,7 +58,7 @@ def main() -> int:
     parser.add_argument("--half-extent", type=float, default=6.0, help="połowa rozmiaru siatki [m]")
     parser.add_argument("--min-depth", type=float, default=0.3)
     parser.add_argument("--max-depth", type=float, default=3.5)
-    parser.add_argument("--object-model", help="object_model.pkl z prob_map_poc -> warstwa P(obiekt)")
+    parser.add_argument("--object-model", help="object_model.pkl -> warstwa P(obiekt)")
     args = parser.parse_args()
 
     folder = Path(args.folder)

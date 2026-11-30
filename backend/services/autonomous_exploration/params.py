@@ -70,7 +70,7 @@ class ExplorationParams(BaseModel):
     )
     object_probability: bool = Field(
         default=True,
-        description="P(obiekt) z modelu prob_map_poc dla każdego piksela -> warstwa siatki "
+        description="P(obiekt) z modelu obiektu dla każdego piksela -> warstwa siatki "
         "(wymaga requirements-vision.txt; bez nich wątek kamer działa tylko z kolorem).",
     )
     object_model_path: str = Field(
@@ -85,7 +85,7 @@ class ExplorationParams(BaseModel):
         default=10.0, ge=0.0, description="control=manual: komendy ruchu z osobnego wątku [Hz]; 0 = co iterację pętli."
     )
 
-    # --- Wybór celu sterowany mapą przeszukania (search_goals.py, PROBABILITY_SEARCH_PLAN.md) ---
+    # --- Wybór celu sterowany mapą przeszukania (search_goals.py) ---
     goal_strategy: Literal["frontier", "belief"] = Field(
         default="frontier",
         description="frontier = dotychczasowy ranking frontierów; belief = punkty widokowe oceniane "

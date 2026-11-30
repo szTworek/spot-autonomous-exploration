@@ -48,7 +48,7 @@ class CameraMappingConfig:
     min_depth: float = 0.3
     max_depth: float = 3.5
     timeout: float = 10.0
-    object_model_path: Optional[str] = None  # object_model.pkl z prob_map_poc; None = bez P(obiekt)
+    object_model_path: Optional[str] = None  # object_model.pkl; None = bez P(obiekt)
     detector_model: DetectorModel = DetectorModel()  # model czujnika dla mapy przeszukania (SearchBelief)
 
 

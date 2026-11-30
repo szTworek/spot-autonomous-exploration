@@ -2,7 +2,7 @@
 
 Uruchamia PRAWDZIWY silnik eksploracji (backend/services/autonomous_exploration/engine.py,
 goal_strategy="belief") na symulowanym Spocie. Kod silnika, planera, frontierów, mapy przeszukania
-i trybów EXPLORE/VERIFY/FOUND (moduły Alberta) wykonuje się bez zmian — podmienione są tylko
+i trybów EXPLORE/VERIFY/FOUND (services/autonomous_exploration) wykonuje się bez zmian — podmienione są tylko
 rzeczy, które w prod dostarcza robot:
 
 - połączenie, lease, E-Stop, wstawanie, komendy prędkości  -> atrapy (ruch całkowany w symulacji),
@@ -11,7 +11,7 @@ rzeczy, które w prod dostarcza robot:
   widzenia oznaczone jako unknown), więc obstacle_grid_points_vision i update_map_from_observation
   liczą mapę dokładnie tak jak na robocie,
 - wątek kamer + DINOv2                                       -> pięć kamer (FOV 88°, głębia 0,3-3,5 m,
-  ~35 % poprawnej głębi) i detektor-atrapa z notebooka Alberta
+  ~35 % poprawnej głębi) i detektor-atrapa z notebooka
   (poc_ml/frontier_probability_tradeoff_poc.ipynb, commit 6b19d3b); wynik trafia do prawdziwej
   SearchBelief (services/camera_mapping/search_belief.py),
 - czas (time.sleep / time.monotonic w silniku)               -> zegar symulacji, dzięki czemu
@@ -56,7 +56,7 @@ OUTPUT = REPO / "web" / "public" / "mock" / "session.json"
 LOGGER = logging.getLogger("mock-gen")
 
 # ----------------------------------------------------------------------------- świat
-# Mieszkanie 10 x 7 m (połowa powierzchni planu 14 x 10 m z notebooka Alberta, ten sam układ:
+# Mieszkanie 10 x 7 m (połowa powierzchni planu 14 x 10 m z notebooka poc_ml, ten sam układ:
 # korytarz przez środek, pokoje po obu stronach, drzwi 0,9 m, ściany 0,15 m, meble).
 RES = 0.1
 W_M, H_M = 10.0, 7.0

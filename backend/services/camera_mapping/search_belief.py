@@ -1,7 +1,7 @@
 """Bayesowska mapa przeszukania: dla każdej komórki suma log-ilorazów wiarygodności L(c).
 
 Zastępuje (do podejmowania decyzji) średnią kroczącą z ProbabilityLayer. Wzory i wykresy:
-poc_ml/frontier_probability_tradeoff_poc.ipynb, plan: PROBABILITY_SEARCH_PLAN.md (faza 2).
+poc_ml/frontier_probability_tradeoff_poc.ipynb.
 
 Model czujnika — szansa, że detektor odpali, jeśli obiekt NAPRAWDĘ jest w komórce:
     P_d(r, theta) = p_d_max * f_range(r) * cos^2(theta / theta_half * pi/2)     (kąt jak w VLFM)
